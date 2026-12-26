@@ -1893,9 +1893,9 @@
     pickBestRecorderMime() {
       if (typeof MediaRecorder === 'undefined') return '';
       const candidates = [
+        'video/mp4',
         'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
         'video/mp4;codecs=avc1,mp4a',
-        'video/mp4',
         'video/webm;codecs=vp9,opus',
         'video/webm;codecs=vp8,opus',
         'video/webm'
@@ -2090,6 +2090,77 @@
       }
     }
 
+    async mixSoundtrackOffline(selected, totalDur) {
+      const OffCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!OffCtx) return null;
+      const sr = 44100;
+      const totalSamples = Math.max(sr, Math.ceil((totalDur + 0.15) * sr));
+      const offCtx = new OffCtx(2, totalSamples, sr);
+
+      // 1. CCM BGM slice with smooth fade-in & fade-out
+      if (this.activeBGM && this.settings.bgmVolume > 0.01) {
+        const bgmEntry = this.bgmBuffers.get(this.activeBGM.id);
+        if (bgmEntry && bgmEntry.audioBuffer) {
+          const buf = bgmEntry.audioBuffer;
+          const sStart = Math.max(0, Math.min(buf.duration - 1, this.activeBGM.selectedStart));
+          const sEnd = Math.max(sStart + 1, Math.min(buf.duration, this.activeBGM.selectedEnd));
+          const sliceLen = sEnd - sStart;
+
+          const masterGain = offCtx.createGain();
+          const vol = this.settings.bgmVolume;
+          const fIn = Math.min(this.settings.bgmFadeIn, totalDur * 0.25);
+          const fOut = Math.min(this.settings.bgmFadeOut, totalDur * 0.30);
+
+          masterGain.gain.setValueAtTime(0.0001, 0);
+          masterGain.gain.linearRampToValueAtTime(vol, Math.max(0.05, fIn));
+          masterGain.gain.setValueAtTime(vol, Math.max(fIn, totalDur - fOut));
+          masterGain.gain.linearRampToValueAtTime(0.0001, totalDur);
+          masterGain.connect(offCtx.destination);
+
+          let cursor = 0;
+          while (cursor < totalDur) {
+            const chunk = Math.min(sliceLen, totalDur - cursor);
+            const src = offCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(masterGain);
+            src.start(cursor, sStart, chunk);
+            cursor += chunk;
+          }
+        }
+      }
+
+      // 2. Original clip audio tracks (decoded & sample-aligned to trimmed clip windows)
+      if (this.settings.originalAudioVolume > 0.02) {
+        let clipOffset = 0;
+        for (const clip of selected) {
+          const clipDur = Math.max(0.5, clip.trimEnd - clip.trimStart);
+          try {
+            const entry = this.clipBlobs.get(clip.id);
+            if (entry && entry.file) {
+              const arr = await entry.file.arrayBuffer();
+              const decoded = await offCtx.decodeAudioData(arr.slice(0));
+              if (decoded && decoded.duration > 0.1) {
+                const g = offCtx.createGain();
+                g.gain.value = this.settings.originalAudioVolume;
+                g.connect(offCtx.destination);
+                const src = offCtx.createBufferSource();
+                src.buffer = decoded;
+                src.connect(g);
+                const startInClip = Math.min(Math.max(0, clip.trimStart), Math.max(0, decoded.duration - 0.1));
+                const playLen = Math.min(clipDur, decoded.duration - startInClip);
+                if (playLen > 0.05) src.start(clipOffset, startInClip, playLen);
+              }
+            }
+          } catch (_) {
+            // Clip may have no audio track or unsupported codec — skip cleanly
+          }
+          clipOffset += clipDur;
+        }
+      }
+
+      return await offCtx.startRendering();
+    }
+
     async renderProVideoOnDevice(onProgress) {
       const selected = this.clips
         .filter((c) => c.isACut)
@@ -2097,11 +2168,6 @@
 
       if (!selected.length) {
         throw new Error('내보낼 A컷 영상이 없습니다.');
-      }
-
-      const mime = this.pickBestRecorderMime();
-      if (!mime) {
-        throw new Error('이 모바일 브라우저는 영상 인코딩(MediaRecorder)을 지원하지 않습니다.');
       }
 
       const outW = this.settings.aspectRatio === '9:16' ? 720 : 1280;
@@ -2113,7 +2179,7 @@
       for (let i = 0; i < selected.length; i++) {
         if (onProgress) {
           onProgress(
-            0.04 + (i / selected.length) * 0.24,
+            0.04 + (i / selected.length) * 0.22,
             this.settings.stabilization === 'off'
               ? `클립 ${i + 1}/${selected.length} 준비 중...`
               : `폰 흔들림 보정 경로 분석 중 (${i + 1}/${selected.length})...`
@@ -2123,10 +2189,15 @@
         stabPaths.push(sp);
       }
 
-      // Setup main export canvas + transition carry buffer
+      // Mount a tiny viewport-safe compositor container so iOS Safari ALWAYS decodes real <video> & <canvas> frames (never black!)
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+      document.body.appendChild(host);
+
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
+      host.appendChild(canvas);
       const ctx = canvas.getContext('2d');
 
       const carryCanvas = document.createElement('canvas');
@@ -2135,198 +2206,352 @@
       const carryCtx = carryCanvas.getContext('2d');
       let hasCarryFrame = false;
 
-      // Setup WebAudio mixing graph (CCM BGM slice + fade-in/out + optional original video audio)
-      const audioCtx = this.ensureAudioContext();
-      const destNode = audioCtx.createMediaStreamDestination();
-      const bgmSources = [];
-
-      if (this.activeBGM && this.settings.bgmVolume > 0.01) {
-        const bgmEntry = this.bgmBuffers.get(this.activeBGM.id);
-        if (bgmEntry && bgmEntry.audioBuffer) {
-          const buf = bgmEntry.audioBuffer;
-          const sStart = Math.max(0, Math.min(buf.duration - 1, this.activeBGM.selectedStart));
-          const sEnd = Math.max(sStart + 1, Math.min(buf.duration, this.activeBGM.selectedEnd));
-          const sliceLen = sEnd - sStart;
-
-          const masterGain = audioCtx.createGain();
-          const now = audioCtx.currentTime + 0.05;
-          const vol = this.settings.bgmVolume;
-          const fIn = Math.min(this.settings.bgmFadeIn, totalDur * 0.25);
-          const fOut = Math.min(this.settings.bgmFadeOut, totalDur * 0.30);
-
-          masterGain.gain.setValueAtTime(0.0001, now);
-          masterGain.gain.linearRampToValueAtTime(vol, now + Math.max(0.05, fIn));
-          masterGain.gain.setValueAtTime(vol, now + Math.max(fIn, totalDur - fOut));
-          masterGain.gain.linearRampToValueAtTime(0.0001, now + totalDur + 0.1);
-          masterGain.connect(destNode);
-
-          let cursor = 0;
-          while (cursor < totalDur + 0.2) {
-            const chunk = Math.min(sliceLen, totalDur + 0.2 - cursor);
-            const src = audioCtx.createBufferSource();
-            src.buffer = buf;
-            src.connect(masterGain);
-            src.start(now + cursor, sStart, chunk);
-            bgmSources.push(src);
-            cursor += chunk;
-          }
-        }
-      }
-
-      const canvasStream = canvas.captureStream(30);
-      const combinedTracks = [...canvasStream.getVideoTracks()];
-      const audioTracks = destNode.stream.getAudioTracks();
-      if (audioTracks.length) combinedTracks.push(audioTracks[0]);
-
-      const combinedStream = new MediaStream(combinedTracks);
-      const chunks = [];
-      const recorder = new MediaRecorder(combinedStream, {
-        mimeType: mime,
-        videoBitsPerSecond: 6_500_000,
-        audioBitsPerSecond: 160_000
-      });
-
-      const recordedPromise = new Promise((resolve, reject) => {
-        recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mime.split(';')[0] }));
-        recorder.onerror = (e) => reject(e.error || new Error('폰 영상 인코딩 중 오류가 발생했습니다.'));
-      });
-
-      recorder.start(120);
-
-      // Render each trimmed clip sequentially with real-time stabilization + color grade + transitions
       const transDur = this.settings.transitionStyle === 'cleanCut' ? 0 : Math.min(1.0, this.settings.transitionDuration);
-      let elapsedTimeline = 0;
 
-      for (let i = 0; i < selected.length; i++) {
-        const clip = selected[i];
-        const stab = stabPaths[i];
-        const clipDur = Math.max(0.5, clip.trimEnd - clip.trimStart);
+      try {
+        // PATH 1 (PREFERRED): Broadcast-Standard ProPresenter-Compatible H.264 + AAC fastStart MP4 via WebCodecs + mp4-muxer
+        const proEnc = window.LuminaProMP4;
+        const canProMP4 = proEnc && await proEnc.isProMP4Supported(outW, outH, 30);
 
-        const video = document.createElement('video');
-        video.playsInline = true;
-        video.setAttribute('playsinline', '');
-        video.setAttribute('webkit-playsinline', '');
-        video.preload = 'auto';
-        video.muted = this.settings.originalAudioVolume <= 0.02;
-        video.volume = Math.max(0, Math.min(1, this.settings.originalAudioVolume));
-        video.src = this.getClipMediaURL(clip.id);
+        if (canProMP4) {
+          const fps = 30;
+          const session = await proEnc.createProMP4Session({
+            width: outW,
+            height: outH,
+            fps,
+            bitrate: 5_500_000,
+            hasAudio: true,
+            sampleRate: 44100
+          });
 
-        await new Promise((res) => {
-          const tm = setTimeout(res, 3000);
-          video.onloadedmetadata = () => { clearTimeout(tm); res(); };
-          video.onerror = () => { clearTimeout(tm); res(); };
-        });
-
-        // Route clip's original audio into export mix if enabled
-        let mediaSrcNode = null;
-        if (this.settings.originalAudioVolume > 0.02) {
           try {
-            mediaSrcNode = audioCtx.createMediaElementSource(video);
-            const g = audioCtx.createGain();
-            g.gain.value = this.settings.originalAudioVolume;
-            mediaSrcNode.connect(g);
-            g.connect(destNode);
-          } catch {
-            // Safe fallback if browser restricts element audio capture
-            video.muted = true;
+            if (onProgress) onProgress(0.28, '프로영사 호환 오디오(AAC 44.1kHz) 믹싱 중...');
+            const mixedAudio = await this.mixSoundtrackOffline(selected, totalDur);
+            if (mixedAudio && session.hasAudio) {
+              await session.encodeAudioBuffer(mixedAudio);
+            }
+
+            let globalFrameIdx = 0;
+            let elapsedTimeline = 0;
+
+            for (let i = 0; i < selected.length; i++) {
+              const clip = selected[i];
+              const stab = stabPaths[i];
+              const clipDur = Math.max(0.5, clip.trimEnd - clip.trimStart);
+
+              const video = document.createElement('video');
+              video.playsInline = true;
+              video.setAttribute('playsinline', '');
+              video.setAttribute('webkit-playsinline', '');
+              video.preload = 'auto';
+              video.muted = true;
+              video.src = this.getClipMediaURL(clip.id);
+              host.appendChild(video);
+
+              await new Promise((res) => {
+                const tm = setTimeout(res, 3000);
+                video.onloadedmetadata = () => { clearTimeout(tm); res(); };
+                video.onerror = () => { clearTimeout(tm); res(); };
+              });
+
+              await this.seekVideo(video, clip.trimStart);
+              await video.play().catch(() => {});
+
+              await new Promise((resolveClip) => {
+                const clipStartWall = performance.now();
+                let clipFramesEncoded = 0;
+                const targetClipFrames = Math.max(1, Math.round(clipDur * fps));
+
+                const renderStep = async () => {
+                  const curT = video.currentTime;
+                  const localElapsed = Math.max((performance.now() - clipStartWall) / 1000, curT - clip.trimStart);
+                  const expectedFrames = Math.min(targetClipFrames, Math.floor(localElapsed * fps) + 1);
+
+                  if (expectedFrames > clipFramesEncoded) {
+                    const offset = this.sampleStabilizationOffset(stab, curT);
+                    this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan);
+
+                    if (hasCarryFrame && transDur > 0.05 && localElapsed < transDur) {
+                      const p = Math.max(0, Math.min(1, localElapsed / transDur));
+                      const smooth = p * p * (3 - 2 * p);
+                      ctx.save();
+                      if (this.settings.transitionStyle === 'dissolve') {
+                        ctx.globalAlpha = 1 - smooth;
+                        ctx.drawImage(carryCanvas, 0, 0);
+                      } else if (this.settings.transitionStyle === 'softDip') {
+                        if (smooth < 0.5) {
+                          ctx.globalAlpha = 1 - smooth * 2;
+                          ctx.drawImage(carryCanvas, 0, 0);
+                          ctx.globalAlpha = smooth * 2;
+                          ctx.fillStyle = '#05070e';
+                          ctx.fillRect(0, 0, outW, outH);
+                        } else {
+                          ctx.globalAlpha = 1 - (smooth - 0.5) * 2;
+                          ctx.fillStyle = '#05070e';
+                          ctx.fillRect(0, 0, outW, outH);
+                        }
+                      }
+                      ctx.restore();
+                    }
+
+                    // Keep constant 30fps CFR even on 120Hz ProMotion iPhones or brief CPU dips
+                    const framesToEmit = Math.min(3, expectedFrames - clipFramesEncoded);
+                    for (let k = 0; k < framesToEmit; k++) {
+                      await session.encodeCanvasFrame(canvas, globalFrameIdx++);
+                      clipFramesEncoded++;
+                    }
+                  }
+
+                  if (onProgress) {
+                    const overall = 0.30 + ((elapsedTimeline + Math.min(clipDur, localElapsed)) / Math.max(0.5, totalDur)) * 0.65;
+                    onProgress(
+                      Math.min(0.96, overall),
+                      `프로영사 표준 H.264 MP4 제작 중 (${i + 1}/${selected.length}컷 · ${Math.round(Math.min(96, overall * 100))}%)`
+                    );
+                  }
+
+                  if (curT >= clip.trimEnd - 0.03 || localElapsed >= clipDur || video.ended || clipFramesEncoded >= targetClipFrames) {
+                    carryCtx.drawImage(canvas, 0, 0);
+                    hasCarryFrame = true;
+                    video.pause();
+                    video.removeAttribute('src');
+                    video.load();
+                    if (video.parentNode) video.parentNode.removeChild(video);
+                    resolveClip();
+                    return;
+                  }
+                  requestAnimationFrame(renderStep);
+                };
+
+                requestAnimationFrame(renderStep);
+              });
+
+              elapsedTimeline += clipDur;
+            }
+
+            if (onProgress) onProgress(0.98, '프로영사 호환 MP4 파일 마무리 중 (fastStart)...');
+            const blob = await session.finalize();
+            const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+            const ratioTag = this.settings.aspectRatio === '9:16' ? '9x16' : '16x9';
+            const filename = `LuminaCut_Mobile_${ratioTag}_${stamp}.mp4`;
+            const blobUrl = URL.createObjectURL(blob);
+            this.exportBlobs.set(filename, { blob, url: blobUrl });
+
+            const job = {
+              jobID: this.uid('exp'),
+              state: 'completed',
+              progress: 1.0,
+              stageMessage: '프로영사(ProPresenter) 호환 표준 H.264/AAC MP4 영상이 완성되었습니다!',
+              outputURL: blobUrl,
+              outputFilename: filename,
+              fileSizeBytes: blob.size,
+              durationSeconds: Number(totalDur.toFixed(1)),
+              errorMessage: null,
+              blob
+            };
+            this.exportJob = job;
+            if (onProgress) onProgress(1.0, job.stageMessage);
+            return job;
+          } catch (proErr) {
+            console.warn('Pro MP4 export fallback triggered:', proErr);
+            session.abort();
           }
         }
 
-        await this.seekVideo(video, clip.trimStart);
-        await video.play().catch(() => {});
+        // PATH 2 (FALLBACK): DOM-mounted Canvas + Non-timesliced MediaRecorder
+        const mime = this.pickBestRecorderMime();
+        if (!mime) {
+          throw new Error('이 모바일 브라우저는 영상 인코딩을 지원하지 않습니다.');
+        }
 
-        await new Promise((resolveClip) => {
-          const clipStartWall = performance.now();
+        const audioCtx = this.ensureAudioContext();
+        const destNode = audioCtx.createMediaStreamDestination();
+        const bgmSources = [];
 
-          const renderStep = () => {
-            const curT = video.currentTime;
-            const localElapsed = Math.max((performance.now() - clipStartWall) / 1000, curT - clip.trimStart);
-            const offset = this.sampleStabilizationOffset(stab, curT);
+        if (this.activeBGM && this.settings.bgmVolume > 0.01) {
+          const bgmEntry = this.bgmBuffers.get(this.activeBGM.id);
+          if (bgmEntry && bgmEntry.audioBuffer) {
+            const buf = bgmEntry.audioBuffer;
+            const sStart = Math.max(0, Math.min(buf.duration - 1, this.activeBGM.selectedStart));
+            const sEnd = Math.max(sStart + 1, Math.min(buf.duration, this.activeBGM.selectedEnd));
+            const sliceLen = sEnd - sStart;
 
-            this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan);
+            const masterGain = audioCtx.createGain();
+            const now = audioCtx.currentTime + 0.05;
+            const vol = this.settings.bgmVolume;
+            const fIn = Math.min(this.settings.bgmFadeIn, totalDur * 0.25);
+            const fOut = Math.min(this.settings.bgmFadeOut, totalDur * 0.30);
 
-            // Smooth Cross-Dissolve or Soft-Dip transition from previous clip
-            if (hasCarryFrame && transDur > 0.05 && localElapsed < transDur) {
-              const p = Math.max(0, Math.min(1, localElapsed / transDur));
-              const smooth = p * p * (3 - 2 * p);
-              ctx.save();
-              if (this.settings.transitionStyle === 'dissolve') {
-                ctx.globalAlpha = 1 - smooth;
-                ctx.drawImage(carryCanvas, 0, 0);
-              } else if (this.settings.transitionStyle === 'softDip') {
-                if (smooth < 0.5) {
-                  ctx.globalAlpha = 1 - smooth * 2;
-                  ctx.drawImage(carryCanvas, 0, 0);
-                  ctx.globalAlpha = smooth * 2;
-                  ctx.fillStyle = '#05070e';
-                  ctx.fillRect(0, 0, outW, outH);
-                } else {
-                  ctx.globalAlpha = 1 - (smooth - 0.5) * 2;
-                  ctx.fillStyle = '#05070e';
-                  ctx.fillRect(0, 0, outW, outH);
-                }
-              }
-              ctx.restore();
+            masterGain.gain.setValueAtTime(0.0001, now);
+            masterGain.gain.linearRampToValueAtTime(vol, now + Math.max(0.05, fIn));
+            masterGain.gain.setValueAtTime(vol, now + Math.max(fIn, totalDur - fOut));
+            masterGain.gain.linearRampToValueAtTime(0.0001, now + totalDur + 0.1);
+            masterGain.connect(destNode);
+
+            let cursor = 0;
+            while (cursor < totalDur + 0.2) {
+              const chunk = Math.min(sliceLen, totalDur + 0.2 - cursor);
+              const src = audioCtx.createBufferSource();
+              src.buffer = buf;
+              src.connect(masterGain);
+              src.start(now + cursor, sStart, chunk);
+              bgmSources.push(src);
+              cursor += chunk;
             }
+          }
+        }
 
-            if (onProgress) {
-              const overall = 0.28 + ((elapsedTimeline + Math.min(clipDur, localElapsed)) / Math.max(0.5, totalDur)) * 0.68;
-              onProgress(
-                Math.min(0.96, overall),
-                `폰에서 직접 렌더링 중 (${i + 1}/${selected.length}컷 · ${Math.round(Math.min(96, overall * 100))}%)`
-              );
-            }
+        const canvasStream = canvas.captureStream(30);
+        const combinedTracks = [...canvasStream.getVideoTracks()];
+        const audioTracks = destNode.stream.getAudioTracks();
+        if (audioTracks.length) combinedTracks.push(audioTracks[0]);
 
-            if (curT >= clip.trimEnd - 0.04 || localElapsed >= clipDur || video.ended) {
-              // Snapshot outgoing frame for smooth transition into next clip
-              carryCtx.drawImage(canvas, 0, 0);
-              hasCarryFrame = true;
-              video.pause();
-              if (mediaSrcNode) {
-                try { mediaSrcNode.disconnect(); } catch {}
-              }
-              video.removeAttribute('src');
-              video.load();
-              resolveClip();
-              return;
-            }
-            requestAnimationFrame(renderStep);
-          };
-
-          requestAnimationFrame(renderStep);
+        const combinedStream = new MediaStream(combinedTracks);
+        const chunks = [];
+        const recorder = new MediaRecorder(combinedStream, {
+          mimeType: mime,
+          videoBitsPerSecond: 6_500_000,
+          audioBitsPerSecond: 160_000
         });
 
-        elapsedTimeline += clipDur;
+        const recordedPromise = new Promise((resolve, reject) => {
+          recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+          recorder.onstop = () => resolve(new Blob(chunks, { type: mime.split(';')[0] }));
+          recorder.onerror = (e) => reject(e.error || new Error('폰 영상 인코딩 중 오류가 발생했습니다.'));
+        });
+
+        // Start WITHOUT timeslice so container moov isn't fragmented
+        recorder.start();
+
+        let elapsedTimeline = 0;
+        for (let i = 0; i < selected.length; i++) {
+          const clip = selected[i];
+          const stab = stabPaths[i];
+          const clipDur = Math.max(0.5, clip.trimEnd - clip.trimStart);
+
+          const video = document.createElement('video');
+          video.playsInline = true;
+          video.setAttribute('playsinline', '');
+          video.setAttribute('webkit-playsinline', '');
+          video.preload = 'auto';
+          video.muted = this.settings.originalAudioVolume <= 0.02;
+          video.volume = Math.max(0, Math.min(1, this.settings.originalAudioVolume));
+          video.src = this.getClipMediaURL(clip.id);
+          host.appendChild(video);
+
+          await new Promise((res) => {
+            const tm = setTimeout(res, 3000);
+            video.onloadedmetadata = () => { clearTimeout(tm); res(); };
+            video.onerror = () => { clearTimeout(tm); res(); };
+          });
+
+          let mediaSrcNode = null;
+          if (this.settings.originalAudioVolume > 0.02) {
+            try {
+              mediaSrcNode = audioCtx.createMediaElementSource(video);
+              const g = audioCtx.createGain();
+              g.gain.value = this.settings.originalAudioVolume;
+              mediaSrcNode.connect(g);
+              g.connect(destNode);
+            } catch {
+              video.muted = true;
+            }
+          }
+
+          await this.seekVideo(video, clip.trimStart);
+          await video.play().catch(() => {});
+
+          await new Promise((resolveClip) => {
+            const clipStartWall = performance.now();
+
+            const renderStep = () => {
+              const curT = video.currentTime;
+              const localElapsed = Math.max((performance.now() - clipStartWall) / 1000, curT - clip.trimStart);
+              const offset = this.sampleStabilizationOffset(stab, curT);
+
+              this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan);
+
+              if (hasCarryFrame && transDur > 0.05 && localElapsed < transDur) {
+                const p = Math.max(0, Math.min(1, localElapsed / transDur));
+                const smooth = p * p * (3 - 2 * p);
+                ctx.save();
+                if (this.settings.transitionStyle === 'dissolve') {
+                  ctx.globalAlpha = 1 - smooth;
+                  ctx.drawImage(carryCanvas, 0, 0);
+                } else if (this.settings.transitionStyle === 'softDip') {
+                  if (smooth < 0.5) {
+                    ctx.globalAlpha = 1 - smooth * 2;
+                    ctx.drawImage(carryCanvas, 0, 0);
+                    ctx.globalAlpha = smooth * 2;
+                    ctx.fillStyle = '#05070e';
+                    ctx.fillRect(0, 0, outW, outH);
+                  } else {
+                    ctx.globalAlpha = 1 - (smooth - 0.5) * 2;
+                    ctx.fillStyle = '#05070e';
+                    ctx.fillRect(0, 0, outW, outH);
+                  }
+                }
+                ctx.restore();
+              }
+
+              if (onProgress) {
+                const overall = 0.28 + ((elapsedTimeline + Math.min(clipDur, localElapsed)) / Math.max(0.5, totalDur)) * 0.68;
+                onProgress(
+                  Math.min(0.96, overall),
+                  `폰에서 직접 렌더링 중 (${i + 1}/${selected.length}컷 · ${Math.round(Math.min(96, overall * 100))}%)`
+                );
+              }
+
+              if (curT >= clip.trimEnd - 0.04 || localElapsed >= clipDur || video.ended) {
+                carryCtx.drawImage(canvas, 0, 0);
+                hasCarryFrame = true;
+                video.pause();
+                if (mediaSrcNode) { try { mediaSrcNode.disconnect(); } catch {} }
+                video.removeAttribute('src');
+                video.load();
+                if (video.parentNode) video.parentNode.removeChild(video);
+                resolveClip();
+                return;
+              }
+              requestAnimationFrame(renderStep);
+            };
+
+            requestAnimationFrame(renderStep);
+          });
+
+          elapsedTimeline += clipDur;
+        }
+
+        if (onProgress) onProgress(0.98, '영상 파일 저장 준비 중...');
+        bgmSources.forEach((s) => { try { s.stop(); } catch {} });
+        recorder.stop();
+
+        const blob = await recordedPromise;
+        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        const ratioTag = this.settings.aspectRatio === '9:16' ? '9x16' : '16x9';
+        const filename = `LuminaCut_Mobile_${ratioTag}_${stamp}.${ext}`;
+        const blobUrl = URL.createObjectURL(blob);
+        this.exportBlobs.set(filename, { blob, url: blobUrl });
+
+        const job = {
+          jobID: this.uid('exp'),
+          state: 'completed',
+          progress: 1.0,
+          stageMessage: '폰 자체 엔진으로 프로 영상이 완성되었습니다!',
+          outputURL: blobUrl,
+          outputFilename: filename,
+          fileSizeBytes: blob.size,
+          durationSeconds: Number(totalDur.toFixed(1)),
+          errorMessage: null,
+          blob
+        };
+        this.exportJob = job;
+        if (onProgress) onProgress(1.0, job.stageMessage);
+        return job;
+      } finally {
+        if (host.parentNode) host.parentNode.removeChild(host);
       }
-
-      if (onProgress) onProgress(0.98, '영상 파일 저장 준비 중...');
-      bgmSources.forEach((s) => { try { s.stop(); } catch {} });
-      recorder.stop();
-
-      const blob = await recordedPromise;
-      const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-      const ratioTag = this.settings.aspectRatio === '9:16' ? '9x16' : '16x9';
-      const filename = `LuminaCut_Mobile_${ratioTag}_${stamp}.${ext}`;
-      const blobUrl = URL.createObjectURL(blob);
-      this.exportBlobs.set(filename, { blob, url: blobUrl });
-
-      const job = {
-        jobID: this.uid('exp'),
-        state: 'completed',
-        progress: 1.0,
-        stageMessage: '폰 자체 엔진으로 프로 영상이 완성되었습니다!',
-        outputURL: blobUrl,
-        outputFilename: filename,
-        fileSizeBytes: blob.size,
-        durationSeconds: Number(totalDur.toFixed(1)),
-        errorMessage: null,
-        blob
-      };
-      this.exportJob = job;
-      if (onProgress) onProgress(1.0, job.stageMessage);
-      return job;
     }
 
     resampleArray(arr, targetLen) {
