@@ -1,0 +1,19 @@
+{
+  "name": "LuminaCut 인물분석 편집",
+  "short_name": "LuminaCut 편집",
+  "description": "AI 얼굴 인식·인물 분류·A컷 자동선별·색감 통일·VFX 영상 제작 웹앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#050b16",
+  "theme_color": "#091426",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

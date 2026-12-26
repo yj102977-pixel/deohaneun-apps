@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#091426" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LuminaCut 편집" />
+  <title>LuminaCut 인물분석 편집 · AI 자동 영상제작</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-canvas" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Sticky Liquid Glass Header -->
+    <header class="glass top-bar">
+      <div class="brand-row">
+        <div class="brand-left">
+          <img class="brand-logo" src="./icon.svg" alt="LuminaCut" />
+          <div>
+            <div class="brand-title">LuminaCut 인물편집 <span class="chip cyan">WEB AI</span></div>
+            <div class="brand-sub">날짜 정리 · AI 얼굴 분류 · 색감 통일 · VFX 자동 영상 제작</div>
+          </div>
+        </div>
+        <div class="header-pills">
+          <span id="aiModelPill" class="status-pill">🧠 AI 얼굴모델 대기</span>
+          <a class="hub-link" href="../">🏠 앱 허브</a>
+        </div>
+      </div>
+
+      <nav class="stepper" aria-label="편집 단계">
+        <button class="step-btn active" data-step="0" type="button">
+          <span class="step-num">STEP 1</span>
+          <span>업로드·정리</span>
+        </button>
+        <button class="step-btn" data-step="1" type="button">
+          <span class="step-num">STEP 2</span>
+          <span>인물·A컷</span>
+        </button>
+        <button class="step-btn" data-step="2" type="button">
+          <span class="step-num">STEP 3</span>
+          <span>세부조건</span>
+        </button>
+        <button class="step-btn" data-step="3" type="button">
+          <span class="step-num">STEP 4</span>
+          <span>컨펌·제작</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- STEP 1: UPLOAD & PRE-CURATION DATE ORGANIZE -->
+    <section id="step-0" class="step-panel active">
+      <div class="glass card-pad">
+        <div id="dropzone" class="dropzone" role="button" tabindex="0">
+          <div class="drop-ico">📸✨</div>
+          <div class="drop-title">사진·영상을 선택하면 날짜별로 자동 정리됩니다</div>
+          <div class="drop-sub">
+            아이폰·안드로이드 갤러리 또는 맥·PC에서 여러 장을 한 번에 올려주세요.<br />
+            사진은 외부 서버로 전송되지 않고 <b>내 기기 브라우저 안에서만</b> AI로 안전하게 분석됩니다.
+          </div>
+          <div class="btn-row center">
+            <button id="btnPickFiles" class="btn btn-primary" type="button">📷 사진·영상 선택하기</button>
+            <button id="btnAddMoreTop" class="btn btn-sm" type="button" style="display:none;">➕ 추가하기</button>
+          </div>
+          <input id="fileInput" type="file" accept="image/*,video/*" multiple hidden />
+        </div>
+
+        <div id="step1Stats" class="stats-strip" style="margin-top:12px; display:none;">
+          <div class="stat-box"><div id="statTotal" class="stat-val">0</div><div class="stat-lbl">전체 파일</div></div>
+          <div class="stat-box"><div id="statDates" class="stat-val">0</div><div class="stat-lbl">날짜 그룹</div></div>
+          <div class="stat-box"><div id="statPhotos" class="stat-val">0</div><div class="stat-lbl">사진</div></div>
+          <div class="stat-box"><div id="statVideos" class="stat-val">0</div><div class="stat-lbl">영상</div></div>
+        </div>
+      </div>
+
+      <div id="step1Toolbar" class="glass card-pad" style="display:none;">
+        <div class="section-head" style="margin-bottom:8px;">
+          <div>
+            <h2 class="section-title">📅 선별 전 날짜별 정리 (추가 · 삭제)</h2>
+            <p class="section-sub">A컷 선별 전에 필요 없는 사진을 미리 삭제하거나 더 추가할 수 있습니다. 썸네일을 누르면 크게 확대됩니다.</p>
+          </div>
+          <div class="btn-row">
+            <button id="btnAddMore" class="btn btn-sm" type="button">➕ 파일 추가</button>
+            <button id="btnToggleDeleteMode" class="btn btn-sm" type="button">☑️ 다중 선택 삭제</button>
+            <button id="btnDeleteSelected" class="btn btn-sm btn-danger" type="button" style="display:none;">🗑️ 선택 삭제 (<span id="delSelCount">0</span>)</button>
+            <button id="btnClearAll" class="btn btn-sm btn-danger" type="button">전체 비우기</button>
+          </div>
+        </div>
+        <button id="btnStartAnalysis" class="btn btn-emerald btn-full" type="button">
+          ✨ AI 인물분석 · A컷 자동선별 시작하기
+        </button>
+      </div>
+
+      <div id="step1DateList" style="display:flex; flex-direction:column; gap:12px;"></div>
+    </section>
+
+    <!-- STEP 2: AI FACE CLUSTERING (4x4) & A-CUT CURATION -->
+    <section id="step-1" class="step-panel">
+      <!-- AI Face & Frequency Rules -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">🧠 AI 인물 인식 · A컷 선별 기준</h2>
+            <p class="section-sub">민감도나 옵션을 바꾸면 재업로드 없이 인물 분류와 A컷이 즉시 재계산됩니다.</p>
+          </div>
+          <div class="btn-row">
+            <button id="btnReAnalyzeAll" class="btn btn-sm" type="button">🔄 전체 다시 분석</button>
+            <button id="btnAutoRePickACuts" class="btn btn-sm btn-primary" type="button">✨ A컷 자동 재선별</button>
+          </div>
+        </div>
+
+        <div class="control-grid">
+          <div class="control-card">
+            <div class="control-label">
+              <span>🎯 인물 분류 민감도</span>
+              <span id="sensBadge" class="chip cyan">균형</span>
+            </div>
+            <div class="seg-row" id="sensitivityBtns">
+              <button class="seg-pill" data-sens="strict" type="button">엄격 (오병합 차단)</button>
+              <button class="seg-pill active" data-sens="balanced" type="button">균형 (추천)</button>
+              <button class="seg-pill" data-sens="lenient" type="button">유연 (넓게 묶기)</button>
+            </div>
+          </div>
+
+          <div class="control-card">
+            <div class="control-label">
+              <span>👤 같은 인물 최대 등장 수</span>
+              <span id="maxPerPersonLabel" class="chip mint">최대 3컷</span>
+            </div>
+            <input id="maxPerPersonSlider" type="range" min="0" max="10" step="1" value="3" />
+            <div class="control-desc">0으로 설정하면 제한 없음. 한 사람이 너무 자주 나오지 않게 자동 균형을 맞춥니다.</div>
+          </div>
+
+          <div class="control-card">
+            <label class="toggle-line">
+              <span>📍 화면 중앙 50% 이상 메인 인물만</span>
+              <input id="chkMainCentered" type="checkbox" checked />
+            </label>
+            <label class="toggle-line">
+              <span>🔭 배경의 작은·흐린 얼굴 무시</span>
+              <input id="chkIgnoreTiny" type="checkbox" checked />
+            </label>
+            <div class="control-desc">옆에 살짝 걸친 사람이나 뒷배경 인물이 메인 인물로 오분류되는 것을 막습니다.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Merge Suggestions (when different angles/lighting split one person) -->
+      <div id="mergeSuggestCard" class="glass card-pad" style="display:none;">
+        <div class="section-head" style="margin-bottom:8px;">
+          <div>
+            <h2 class="section-title">🤝 같은 사람으로 보이는 인물 합치기 추천</h2>
+            <p class="section-sub">조명이나 각도가 달라 나뉜 동일 인물 후보입니다. 확인 후 1탭으로 합칠 수 있습니다.</p>
+          </div>
+        </div>
+        <div id="mergeSuggestList" class="merge-list"></div>
+      </div>
+
+      <!-- 4x4 Vertical Paginated Person Classification Grid -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">👥 인물별 분류 (4×4 그리드) <span id="personCountChip" class="chip violet">0명</span></h2>
+            <p class="section-sub">얼굴을 누르면 크게 확대되며, 이름을 입력하면 이름으로 분류(같은 이름 입력 시 자동 병합)됩니다.</p>
+          </div>
+          <div class="btn-row">
+            <button id="btnTeamMode" class="btn btn-sm" type="button">🏷️ 팀으로 묶기</button>
+          </div>
+        </div>
+
+        <!-- Team Builder Bar -->
+        <div id="teamBuilderBar" class="glass-sub" style="padding:12px; margin-bottom:12px; display:none;">
+          <div class="control-label" style="margin-bottom:8px;">
+            <span>👥 팀에 넣을 인물들을 아래에서 탭하여 선택하세요 (<span id="teamPickedCount">0</span>명 선택됨)</span>
+          </div>
+          <div class="btn-row">
+            <input id="teamNameInput" class="text-input" type="text" placeholder="팀 이름 (예: 찬양팀, 청년부, 유치부)" style="flex:1; min-width:160px;" />
+            <button id="btnCreateTeam" class="btn btn-emerald btn-sm" type="button">팀 생성</button>
+            <button id="btnCancelTeamMode" class="btn btn-sm" type="button">닫기</button>
+          </div>
+        </div>
+
+        <!-- Existing Teams Strip -->
+        <div id="teamsContainer" style="margin-bottom:12px; display:none;">
+          <div class="control-label" style="margin-bottom:6px;">
+            <span>🏷️ 생성된 팀 목록</span>
+            <div class="seg-row" id="timelineOrderBtns">
+              <button class="seg-pill active" data-order="chronological" type="button">날짜 시간순</button>
+              <button class="seg-pill" data-order="byTeamChapters" type="button">팀별 묶음 편집</button>
+            </div>
+          </div>
+          <div id="teamsList" class="team-chip-list"></div>
+        </div>
+
+        <div id="personGrid4x4" class="person-grid-4x4"></div>
+        <div id="personEmptyState" class="empty-state" style="display:none;">
+          감지된 메인 인물이 아직 없습니다.<br />
+          단체 사진이나 멀리 찍힌 사진이라면 위에서 <b>"화면 중앙 50% 이상 메인 인물만"</b> 체크를 잠시 해제해 보세요!
+        </div>
+
+        <div id="personPager" class="pager-row" style="display:none;">
+          <button id="btnPersonPrev" class="btn btn-sm" type="button">◀ 이전 16명</button>
+          <span id="personPageInfo" class="chip">1 / 1 페이지</span>
+          <button id="btnPersonNext" class="btn btn-sm" type="button">다음 16명 ▶</button>
+        </div>
+      </div>
+
+      <!-- Curation Grouping Tabs + Media Cards -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">🌟 A컷 선별 결과 <span id="acutSummaryChip" class="chip mint">0 / 0 A컷</span></h2>
+            <p class="section-sub">체크 버튼으로 A컷을 직접 추가/해제하고, 사진을 누르면 크게 확대해 확인할 수 있습니다.</p>
+          </div>
+          <div class="seg-row" id="curationTabBtns">
+            <button class="seg-pill active" data-tab="byDate" type="button">📅 날짜별</button>
+            <button class="seg-pill" data-tab="byPerson" type="button">👤 인물별</button>
+            <button class="seg-pill" data-tab="byTeam" type="button">👥 팀별</button>
+          </div>
+        </div>
+        <div id="curationGroupsList" style="display:flex; flex-direction:column; gap:12px;"></div>
+      </div>
+    </section>
+
+    <!-- STEP 3: STYLE, COLOR UNIFICATION, RUNTIME, VFX, BGM -->
+    <section id="step-2" class="step-panel">
+      <!-- Global Color Tone Unification -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">🎨 전체 A컷 색보정 · 색감 통일</h2>
+            <p class="section-sub">서로 다른 조명·카메라에서 찍힌 A컷들의 밝기·색온도·채도를 하나의 통일된 톤으로 맞춥니다.</p>
+          </div>
+          <span id="colorHarmonyStatus" class="chip mint">자동 색감 통일 ON</span>
+        </div>
+
+        <div class="control-grid" style="margin-bottom:10px;">
+          <div class="control-card">
+            <label class="toggle-line">
+              <span>✨ 전체 A컷 색감 통일 적용</span>
+              <input id="chkColorHarmony" type="checkbox" checked />
+            </label>
+            <div class="seg-row" id="harmonyModeBtns">
+              <button class="seg-pill active" data-hmode="balancedAverage" type="button">전체 평균 톤 통일</button>
+              <button class="seg-pill" data-hmode="matchHeroCut" type="button">대표 A컷 기준</button>
+            </div>
+          </div>
+
+          <div class="control-card">
+            <div class="control-label">
+              <span>🎛️ 색감 통일 강도</span>
+              <span id="harmonyStrengthLabel" class="chip cyan">78%</span>
+            </div>
+            <input id="harmonyStrengthSlider" type="range" min="0" max="100" step="2" value="78" />
+            <div class="control-desc">강도가 높을수록 모든 컷의 밝기·색온도가 균일하게 맞춰집니다.</div>
+          </div>
+        </div>
+
+        <div class="control-label" style="margin-bottom:6px;"><span>시네마틱 컬러 그레이딩</span></div>
+        <div id="colorGradeGrid" class="option-grid"></div>
+      </div>
+
+      <!-- Format, Runtime, Transition, Motion -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">📐 화면 비율 · 러닝타임 · 전환 모션</h2>
+            <p class="section-sub">릴스/쇼츠 세로형부터 유튜브 가로형, 목표 영상 길이와 전환 시간까지 자유롭게 설정하세요.</p>
+          </div>
+        </div>
+
+        <div class="control-label" style="margin-bottom:6px;"><span>화면 비율</span></div>
+        <div id="aspectGrid" class="option-grid" style="margin-bottom:12px;"></div>
+
+        <div class="control-grid">
+          <div class="control-card">
+            <div class="control-label">
+              <span>⏱️ 전체 목표 러닝타임</span>
+              <span id="runtimeLabel" class="chip cyan">자동</span>
+            </div>
+            <div class="seg-row" id="runtimeBtns">
+              <button class="seg-pill active" data-rt="0" type="button">자동</button>
+              <button class="seg-pill" data-rt="15" type="button">15초</button>
+              <button class="seg-pill" data-rt="30" type="button">30초</button>
+              <button class="seg-pill" data-rt="45" type="button">45초</button>
+              <button class="seg-pill" data-rt="60" type="button">60초</button>
+              <button class="seg-pill" data-rt="90" type="button">90초</button>
+            </div>
+            <input id="customRuntimeInput" class="text-input" type="number" min="5" max="600" placeholder="직접 입력 (초 단위, 비우면 위 선택 적용)" />
+          </div>
+
+          <div class="control-card">
+            <div class="control-label">
+              <span>🎞️ 이미지 전환 시간</span>
+              <span id="transDurLabel" class="chip mint">0.55초</span>
+            </div>
+            <input id="transDurSlider" type="range" min="0.2" max="2.0" step="0.05" value="0.55" />
+            <div class="control-label" style="margin-top:4px;"><span>전환 효과</span></div>
+            <select id="transitionSelect" class="select-input">
+              <option value="crossDissolve">크로스 디졸브 (부드러운 겹침)</option>
+              <option value="smoothSlide">스무스 슬라이드</option>
+              <option value="zoomFlow">줌 플로우</option>
+              <option value="filmFlash">필름 라이트 플래시</option>
+              <option value="cleanCut">클린 컷 (전환 없음)</option>
+            </select>
+          </div>
+
+          <div class="control-card">
+            <div class="control-label"><span>🎥 카메라 모션 스타일</span></div>
+            <select id="motionSelect" class="select-input">
+              <option value="autoDynamic">자동 다이내믹 믹스 (추천)</option>
+              <option value="gentleZoomIn">부드러운 줌 인</option>
+              <option value="gentleZoomOut">시네마틱 줌 아웃</option>
+              <option value="smoothPan">감성 패닝</option>
+              <option value="staticClean">고정 프레임</option>
+            </select>
+            <div class="control-label" style="margin-top:4px;"><span>📅 날짜 스탬프</span></div>
+            <select id="dateStampSelect" class="select-input">
+              <option value="glassPill">글래스 날짜 배지</option>
+              <option value="retroFilm">레트로 필름 타임스탬프</option>
+              <option value="minimalCorner">미니멀 코너 표기</option>
+              <option value="none">표시 안 함</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Intro & Outro VFX (10 Presets) -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">✨ 인트로 · 아웃트로 VFX (10종)</h2>
+            <p class="section-sub">영상 시작과 끝에 리퀴드 글래스·워십 빛줄기·라이트 리크·크레딧 롤 같은 특수효과를 입힙니다.</p>
+          </div>
+        </div>
+
+        <div class="control-grid" style="margin-bottom:12px;">
+          <div class="control-card">
+            <div class="control-label"><span>인트로 메인 제목</span></div>
+            <input id="videoTitleInput" class="text-input" type="text" value="더하는교회 은혜의 순간" placeholder="영상 제목 입력" />
+            <input id="videoSubtitleInput" class="text-input" type="text" value="2026 주일 스케치" placeholder="부제목 (선택)" />
+          </div>
+          <div class="control-card">
+            <div class="control-label"><span>아웃트로 엔딩 문구</span></div>
+            <input id="outroTitleInput" class="text-input" type="text" value="함께해 주셔서 감사합니다" placeholder="엔딩 메시지" />
+            <input id="outroSubInput" class="text-input" type="text" value="더하는교회 · LuminaCut" placeholder="교회/채널명" />
+          </div>
+        </div>
+
+        <div class="control-label" style="margin-bottom:6px;"><span>🎬 인트로 VFX 선택</span></div>
+        <div id="introVfxGrid" class="option-grid" style="margin-bottom:12px;"></div>
+
+        <div class="control-label" style="margin-bottom:6px;"><span>🌙 아웃트로 VFX 선택</span></div>
+        <div id="outroVfxGrid" class="option-grid"></div>
+      </div>
+
+      <!-- BGM & CCM Search -->
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">🎵 BGM 음향 · CCM 검색 · 내 음원</h2>
+            <p class="section-sub">내장 워십·로파이 BGM을 쓰거나 CCM 곡 검색, 기기의 MP3/M4A 파일을 바로 입힐 수 있습니다.</p>
+          </div>
+          <button id="btnTestBgm" class="btn btn-sm" type="button">🔊 BGM 미리듣기</button>
+        </div>
+
+        <div id="bgmGrid" class="option-grid" style="margin-bottom:12px;"></div>
+
+        <!-- CCM Search Panel -->
+        <div id="ccmSearchBox" class="glass-sub" style="padding:12px; margin-bottom:10px; display:none;">
+          <div class="btn-row" style="margin-bottom:8px;">
+            <input id="ccmQueryInput" class="text-input" type="text" value="마커스워십" placeholder="CCM 제목 또는 찬양팀 검색 (예: 제이어스, 어노인팅, 위러브)" style="flex:1;" />
+            <button id="btnSearchCcm" class="btn btn-primary btn-sm" type="button">🔍 CCM 검색</button>
+          </div>
+          <div id="ccmResults" class="ccm-results">
+            <div class="control-desc">검색 버튼을 누르면 Apple Music CCM 미리듣기(30초)를 찾아 영상에 적용합니다.</div>
+          </div>
+        </div>
+
+        <!-- Custom Audio File Panel -->
+        <div id="customAudioBox" class="glass-sub" style="padding:12px; margin-bottom:10px; display:none;">
+          <div class="btn-row">
+            <button id="btnPickAudio" class="btn btn-primary btn-sm" type="button">📁 오디오 파일 선택 (MP3/M4A/WAV)</button>
+            <span id="customAudioName" class="control-desc">선택된 파일 없음</span>
+            <input id="audioFileInput" type="file" accept="audio/*" hidden />
+          </div>
+        </div>
+
+        <div class="control-card">
+          <div class="control-label">
+            <span>🔉 BGM 볼륨</span>
+            <span id="bgmVolLabel" class="chip cyan">55%</span>
+          </div>
+          <input id="bgmVolSlider" type="range" min="0" max="100" step="5" value="55" />
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 4: CONFIRM PREVIEW & VIDEO RENDER -->
+    <section id="step-3" class="step-panel">
+      <div class="glass card-pad">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">🎬 최종 컨펌 프리뷰 · 영상 제작</h2>
+            <p class="section-sub">인트로 VFX, 색감 통일된 A컷, 전환 모션, 아웃트로까지 실시간으로 확인하고 영상으로 저장하세요.</p>
+          </div>
+          <span id="confirmSummaryBadge" class="chip mint">준비됨</span>
+        </div>
+
+        <div class="preview-stage">
+          <div class="preview-canvas-wrap">
+            <canvas id="previewCanvas" width="720" height="1280"></canvas>
+          </div>
+
+          <div style="width:100%; display:flex; flex-direction:column; gap:8px;">
+            <div class="btn-row" style="justify-content:space-between;">
+              <div class="btn-row">
+                <button id="btnPlayPreview" class="btn btn-primary btn-sm" type="button">▶ 프리뷰 재생</button>
+                <button id="btnStopPreview" class="btn btn-sm" type="button">⏹ 처음으로</button>
+              </div>
+              <span id="previewTimeLabel" class="chip">0.0초 / 0.0초</span>
+            </div>
+            <input id="previewScrubber" type="range" min="0" max="100" step="0.1" value="0" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Summary & Render Actions -->
+      <div class="glass card-pad">
+        <div class="section-head" style="margin-bottom:8px;">
+          <h2 class="section-title">📋 최종 제작 요약</h2>
+        </div>
+        <div id="finalSummaryGrid" class="stats-strip" style="margin-bottom:14px;"></div>
+
+        <div id="renderProgressWrap" style="display:none; margin-bottom:12px;">
+          <div class="control-label" style="margin-bottom:6px;">
+            <span id="renderProgressText">영상 렌더링 중...</span>
+            <span id="renderProgressPct" class="chip cyan">0%</span>
+          </div>
+          <div class="progress-bar"><div id="renderProgressFill" class="progress-fill"></div></div>
+        </div>
+
+        <div class="btn-row" style="flex-direction:column; align-items:stretch;">
+          <button id="btnRenderVideo" class="btn btn-emerald btn-full" type="button">
+            🎬 최종 컨펌 · 영상 제작하기 (MP4/WebM)
+          </button>
+          <button id="btnExportClaudeJson" class="btn btn-full" type="button" style="font-size:13.5px; padding:11px;">
+            🤖 클로드(Claude) 편집 기획서 JSON 복사 · 저장
+          </button>
+        </div>
+
+        <!-- Exported Video Result -->
+        <div id="exportResultCard" class="glass-sub" style="padding:14px; margin-top:14px; display:none;">
+          <div class="section-head" style="margin-bottom:10px;">
+            <div>
+              <h3 class="section-title" style="font-size:15px;">🎉 영상 제작이 완료되었습니다!</h3>
+              <p id="exportResultMeta" class="section-sub"></p>
+            </div>
+          </div>
+          <video id="exportedVideoEl" controls playsinline style="width:100%; max-height:46vh; border-radius:14px; background:#000; margin-bottom:10px;"></video>
+          <div class="btn-row">
+            <button id="btnShareVideo" class="btn btn-primary" type="button" style="flex:1;">📱 사진첩 저장 / 공유하기</button>
+            <a id="btnDownloadVideo" class="btn btn-emerald" download="LuminaCut_Studio.mp4" style="flex:1; text-decoration:none;">⬇️ 파일 다운로드</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Sticky Bottom Navigation Dock -->
+  <div class="glass bottom-dock">
+    <div id="dockInfo" class="dock-info">사진·영상을 선택해 시작하세요</div>
+    <div class="btn-row">
+      <button id="btnPrevStep" class="btn btn-sm" type="button" style="display:none;">◀ 이전</button>
+      <button id="btnNextStep" class="btn btn-primary btn-sm" type="button">다음 단계 ▶</button>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal (Photo/Video Zoom + Person Detach) -->
+  <div id="lightboxModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass modal-box">
+      <div class="section-head" style="margin-bottom:0;">
+        <div>
+          <h3 id="lbTitle" class="section-title" style="font-size:15px;">미리보기</h3>
+          <p id="lbSub" class="section-sub"></p>
+        </div>
+        <button id="btnCloseLightbox" class="btn btn-sm" type="button">✕ 닫기</button>
+      </div>
+      <div id="lbStage" class="lightbox-stage"></div>
+      <div class="btn-row" style="justify-content:space-between;">
+        <div class="btn-row" id="lbZoomBtns">
+          <button class="btn btn-xs" data-zoom="1" type="button">1×</button>
+          <button class="btn btn-xs" data-zoom="1.6" type="button">1.6×</button>
+          <button class="btn btn-xs" data-zoom="2.4" type="button">2.4×</button>
+        </div>
+        <div class="btn-row">
+          <button id="lbToggleACut" class="btn btn-xs btn-emerald" type="button">✓ A컷</button>
+          <button id="lbDeleteItem" class="btn btn-xs btn-danger" type="button">🗑️ 삭제</button>
+        </div>
+      </div>
+      <div id="lbPersonRow" class="glass-sub" style="padding:10px; display:none;">
+        <div class="control-label" style="margin-bottom:6px;">
+          <span>👤 이 사진의 분류된 인물</span>
+        </div>
+        <div id="lbPersonChips" class="btn-row"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Face Zoom & Rename / Merge Modal -->
+  <div id="faceModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass modal-box">
+      <div class="section-head" style="margin-bottom:0;">
+        <div>
+          <h3 id="fmTitle" class="section-title" style="font-size:16px;">인물 확대 · 이름 지정</h3>
+          <p id="fmSub" class="section-sub"></p>
+        </div>
+        <button id="btnCloseFaceModal" class="btn btn-sm" type="button">✕ 닫기</button>
+      </div>
+      <img id="fmAvatarImg" class="face-zoom-img" src="" alt="인물 얼굴 확대" />
+      <div class="control-card">
+        <div class="control-label"><span>✏️ 인물 이름 지정 (같은 이름 입력 시 자동 병합)</span></div>
+        <div class="btn-row">
+          <input id="fmNameInput" class="text-input" type="text" placeholder="예: 김목사님, 박집사님" style="flex:1;" />
+          <button id="btnFmSaveName" class="btn btn-primary btn-sm" type="button">이름 저장</button>
+        </div>
+      </div>
+      <div class="control-card">
+        <div class="control-label"><span>✅ 선별 포함 / 제외 설정</span></div>
+        <div class="seg-row" id="fmModeBtns">
+          <button class="seg-pill" data-pmode="auto" type="button">자동 (균형)</button>
+          <button class="seg-pill" data-pmode="mustInclude" type="button">필수 포함 (추가)</button>
+          <button class="seg-pill" data-pmode="excluded" type="button">완전 제외</button>
+        </div>
+      </div>
+      <div class="control-card" id="fmMergeBox">
+        <div class="control-label"><span>🤝 다른 인물과 하나로 합치기</span></div>
+        <div class="btn-row">
+          <select id="fmMergeSelect" class="select-input" style="flex:1;"></select>
+          <button id="btnFmMerge" class="btn btn-emerald btn-sm" type="button">합치기</button>
+        </div>
+      </div>
+      <button id="btnFmShowSource" class="btn btn-sm" type="button">🖼️ 대표 원본 사진 크게 보기</button>
+    </div>
+  </div>
+
+  <!-- AI Analysis Blocking Progress Modal -->
+  <div id="analysisModal" class="modal-backdrop">
+    <div class="glass modal-box" style="text-align:center;">
+      <div style="font-size:38px;">🧠✨</div>
+      <h3 id="analysisTitle" class="section-title" style="justify-content:center;">AI 얼굴 인식 · A컷 분석 중...</h3>
+      <p id="analysisSub" class="section-sub" style="margin:0;">최초 실행 시 얼굴 AI 모델(약 12MB)을 기기에 다운로드합니다.</p>
+      <div class="progress-bar"><div id="analysisFill" class="progress-fill"></div></div>
+      <div id="analysisPct" class="chip cyan" style="margin:0 auto;">0%</div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="./face-engine.js"></script>
+  <script src="./renderer.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
