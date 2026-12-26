@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deohaneun-call-v4';
+const CACHE_NAME = 'deohaneun-call-v5';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -13,7 +13,7 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
-// Network-first so mobile phones always get the latest version immediately
+// Network-first so mobile phones always pick up updates immediately
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
@@ -31,9 +31,15 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Native Web Push receiver (for lock-screen push when connected to VAPID relay)
+// Official Apple APNs / Google FCM Web Push receiver (works even when app is completely closed!)
 self.addEventListener('push', (event) => {
-  let data = { title: '더하는교회호출', body: '목사님 호출이 도착했습니다.', tag: 'churchcall-alert', urgent: false };
+  let data = {
+    title: '더하는교회호출',
+    body: '목사님 호출이 도착했습니다.',
+    tag: 'churchcall-alert',
+    urgent: false,
+    url: './?role=staff'
+  };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -42,26 +48,36 @@ self.addEventListener('push', (event) => {
   } catch (_) {
     if (event.data) data.body = event.data.text();
   }
+
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: './icon.svg',
-      badge: './icon.svg',
-      tag: data.tag || 'churchcall-alert',
-      renotify: true,
-      requireInteraction: true,
-      vibrate: data.urgent ? [260, 100, 260, 100, 420] : [200, 90, 240],
-      data: { url: './?role=staff' }
-    })
+    (async () => {
+      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+        try { await self.navigator.setAppBadge(1); } catch (_) {}
+      }
+      await self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: './icon.svg',
+        badge: './icon.svg',
+        tag: data.tag || 'churchcall-alert',
+        renotify: true,
+        requireInteraction: true,
+        vibrate: data.urgent ? [260, 100, 260, 100, 420] : [200, 90, 240],
+        data: { url: data.url || './?role=staff' }
+      });
+    })()
   );
 });
 
-// Tapping any lock-screen or banner notification opens/focuses the Staff receiver screen
+// Tapping any lock-screen push opens/focuses the Staff receiver screen directly
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || './?role=staff';
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    (async () => {
+      if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+        try { await self.navigator.clearAppBadge(); } catch (_) {}
+      }
+      const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clientList) {
         if (client.url.includes('/call') && 'focus' in client) {
           return client.focus();
@@ -70,6 +86,6 @@ self.addEventListener('notificationclick', (event) => {
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }
-    })
+    })()
   );
 });

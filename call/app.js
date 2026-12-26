@@ -29,6 +29,10 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // Official Cloudflare Workers RFC 8291 + VAPID Web Push Server (Apple APNs + Google FCM)
+  const PUSH_WORKER_URL = 'https://churchcall-push.yj102977.workers.dev';
+  const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
+
   let transportMode = 'cloud'; // 'local' | 'cloud'
   let role = '';               // '' | 'pastor' | 'staff'
   let activeTab = 'call';      // 'call' | 'monitor' | 'settings'
@@ -41,6 +45,9 @@
   let audioUnlocked = false;
   let bgKeepAliveEnabled = safeStorageGet('churchcall_bg_keepalive') !== 'off';
   let bgKeepAliveRunning = false;
+  let nativePushSubscribed = false;
+  let nativePushSubscriberCount = 0;
+  let subscribedRoomKey = '';
   let keepAliveAudioEl = null;
   let keepAliveBlobUrl = null;
   let swRegistration = null;
@@ -55,6 +62,13 @@
 
   let roomCode = (safeStorageGet('churchcall_room_code') || '더하는교회-7070').trim();
   let staffName = (safeStorageGet('churchcall_staff_name') || '').trim();
+  let deviceId = (safeStorageGet('churchcall_device_id') || '').trim();
+  if (!deviceId) {
+    deviceId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    safeStorageSet('churchcall_device_id', deviceId);
+  }
 
   let state = {
     churchName: '더하는교회호출',
@@ -69,6 +83,9 @@
       navigator.serviceWorker.register('./sw.js')
         .then((reg) => {
           swRegistration = reg;
+          if (role === 'staff' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            registerNativeWebPush(false);
+          }
           updateAutoPushStatusUI();
         })
         .catch(() => {});
@@ -239,6 +256,117 @@
     updateAutoPushStatusUI();
   }
 
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const out = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i++) out[i] = rawData.charCodeAt(i);
+    return out;
+  }
+
+  function isIOSBrowserNotInstalled() {
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+    return isIOS && !isStandalone;
+  }
+
+  async function registerNativeWebPush(showFeedback = false) {
+    if (role !== 'staff') return false;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      updateAutoPushStatusUI();
+      return false;
+    }
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+      updateAutoPushStatusUI();
+      return false;
+    }
+
+    try {
+      const reg = swRegistration || await navigator.serviceWorker.ready;
+      swRegistration = reg;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+        });
+      }
+
+      const nextRoomKey = deriveCloudTopicBase(roomCode);
+      // If switching rooms, cleanly detach from the old room
+      if (subscribedRoomKey && subscribedRoomKey !== nextRoomKey) {
+        fetch(`${PUSH_WORKER_URL}/unsubscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomKey: subscribedRoomKey, deviceId })
+        }).catch(() => {});
+      }
+
+      const resp = await fetch(`${PUSH_WORKER_URL}/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomKey: nextRoomKey,
+          deviceId,
+          staffName: staffName || '직원',
+          subscription: sub.toJSON()
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        nativePushSubscribed = true;
+        subscribedRoomKey = nextRoomKey;
+        nativePushSubscriberCount = Number(data.subscribers || 1);
+        updateAutoPushStatusUI();
+        if (showFeedback) {
+          showToast('🔔 공식 잠금화면 푸시(APNs/FCM) 자동 등록 완료! 앱을 꺼도 알림이 옵니다.');
+        }
+        return true;
+      }
+    } catch (err) {
+      console.warn('Web Push registration note:', err);
+    }
+    updateAutoPushStatusUI();
+    return false;
+  }
+
+  async function unregisterNativeWebPush() {
+    nativePushSubscribed = false;
+    const oldRoom = subscribedRoomKey || deriveCloudTopicBase(roomCode);
+    subscribedRoomKey = '';
+    try {
+      await fetch(`${PUSH_WORKER_URL}/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomKey: oldRoom, deviceId })
+      });
+    } catch (_) {}
+    updateAutoPushStatusUI();
+  }
+
+  async function sendNativeWebPushToRoom({ title, body, tag, urgent }) {
+    try {
+      const resp = await fetch(`${PUSH_WORKER_URL}/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomKey: deriveCloudTopicBase(roomCode),
+          title,
+          body,
+          tag,
+          urgent: Boolean(urgent)
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        if (typeof data.total === 'number') nativePushSubscriberCount = data.total;
+        return data;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async function enableAutomaticLockScreenAlerts(showFeedback = false) {
     unlockAudio();
     bgKeepAliveEnabled = true;
@@ -251,18 +379,24 @@
       } catch (_) {}
     }
 
+    let pushOk = false;
     if (role === 'staff') {
       startBackgroundKeepAlive();
+      if (perm === 'granted') {
+        pushOk = await registerNativeWebPush(false);
+      }
     }
     updateAutoPushStatusUI();
 
     if (showFeedback) {
-      if (perm === 'granted') {
-        showToast('🔒 자동 잠금화면 알림 및 백그라운드 수신이 켜졌습니다!');
+      if (pushOk) {
+        showToast('🔔 공식 잠금화면 푸시 ON! 화면이 꺼지거나 앱을 닫아도 즉시 알림이 옵니다.');
+      } else if (isIOSBrowserNotInstalled()) {
+        showToast('📱 아이폰은 Safari 공유(□↑) → [홈 화면에 추가] 후 열면 앱을 꺼도 공식 푸시가 자동 켜집니다!');
       } else if (perm === 'denied') {
-        showToast('기기 설정에서 알림 허용을 켜주시면 잠금화면 배너도 함께 뜹니다 (소리는 정상 작동).');
+        showToast('기기 설정에서 알림 허용을 켜주시면 잠금화면 푸시가 즉시 작동합니다.');
       } else {
-        showToast('🔒 백그라운드 실시간 수신이 활성화되었습니다! (아이폰은 홈 화면에 추가 시 잠금 배너 지원)');
+        showToast('🔒 백그라운드 실시간 수신이 활성화되었습니다!');
       }
     }
   }
@@ -272,29 +406,41 @@
     const staffBtn = $('staffLockPushBtn');
     const settingsStatus = $('settingsAutoPushStatus');
     const settingsBtn = $('settingsEnableAutoPushBtn');
+    const iosNeedsInstall = isIOSBrowserNotInstalled();
 
     if (staffBtn) {
-      const isOn = bgKeepAliveEnabled && (bgKeepAliveRunning || perm === 'granted');
-      staffBtn.classList.toggle('active', bgKeepAliveEnabled);
-      staffBtn.textContent = !bgKeepAliveEnabled
-        ? '🔓 잠금수신 꺼짐'
-        : isOn
-          ? '🔒 잠금수신 ON'
-          : '🔒 잠금수신 켜기';
+      staffBtn.classList.toggle('active', bgKeepAliveEnabled || nativePushSubscribed);
+      if (nativePushSubscribed) {
+        staffBtn.textContent = '🔔 공식푸시 ON';
+      } else if (!bgKeepAliveEnabled) {
+        staffBtn.textContent = '🔓 잠금수신 꺼짐';
+      } else if (bgKeepAliveRunning) {
+        staffBtn.textContent = '🔒 잠금수신 ON';
+      } else {
+        staffBtn.textContent = '🔔 공식푸시 켜기';
+      }
     }
 
     if (settingsStatus) {
-      const permLabel = perm === 'granted' ? '시스템 알림 허용됨 ✅' : perm === 'denied' ? '기기 설정에서 알림 차단됨 ⚠️' : '버튼 눌러 알림 허용 필요';
-      const bgLabel = bgKeepAliveRunning ? '백그라운드 수신 유지 중 ✅' : bgKeepAliveEnabled ? '직원용 화면 탭 시 자동 시작' : '꺼짐';
+      const pushLabel = nativePushSubscribed
+        ? `애플·안드로이드 공식 푸시 연결됨 ✅ (앱 완전 종료 시에도 수신)`
+        : iosNeedsInstall
+          ? '아이폰 Safari 공유(□↑) → 홈 화면에 추가 후 열면 자동 활성화 📱'
+          : perm === 'denied'
+            ? '기기 설정에서 알림 차단됨 ⚠️'
+            : '아래 버튼 1번 탭하면 자동 활성화';
+      const bgLabel = bgKeepAliveRunning ? '실시간 대기 유지 중 ✅' : bgKeepAliveEnabled ? '직원용 화면 탭 시 자동 시작' : '꺼짐';
       settingsStatus.innerHTML =
-        `• 알림 권한: <b>${permLabel}</b><br/>` +
-        `• 화면 꺼짐 대기: <b>${bgLabel}</b><br/>` +
-        `• 별도 앱 설치·구독 없이 이 앱 자체에서 바로 잠금화면 알림과 소리를 받습니다.`;
+        `• 공식 잠금 푸시: <b>${pushLabel}</b><br/>` +
+        `• 백그라운드 수신: <b>${bgLabel}</b><br/>` +
+        `• 별도 앱 설치·구독 없이 이 앱 자체에서 바로 잠금화면 알림과 소리가 울립니다.`;
     }
     if (settingsBtn) {
-      settingsBtn.textContent = perm === 'granted' && bgKeepAliveRunning
-        ? '✅ 자동 잠금화면 알림 작동 중 (테스트)'
-        : '🔔 지금 자동 잠금화면 알림 켜기';
+      settingsBtn.textContent = nativePushSubscribed
+        ? '✅ 공식 잠금화면 푸시 작동 중 (테스트 전송)'
+        : iosNeedsInstall
+          ? '📱 홈 화면에 추가 후 공식 푸시 자동 활성화'
+          : '🔔 공식 잠금화면 푸시 지금 켜기';
     }
   }
 
@@ -660,6 +806,10 @@
     };
 
     try {
+      const pushTitle = isUrgent ? `🚨 [긴급] 더하는교회호출 · ${emoji} ${title}` : `더하는교회호출 · ${emoji} ${title}`;
+      const pushBody = `목사님 호출${note ? ' — ' + note : (subtitle ? ' (' + subtitle + ')' : '')}`;
+      const callTag = `call_${Date.now()}`;
+
       if (transportMode === 'local') {
         const res = await fetch('/api/call', {
           method: 'POST',
@@ -667,6 +817,8 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error('호출 전송 실패');
+        // Also fire official Cloudflare APNs/FCM lock-screen push to staff phones!
+        sendNativeWebPushToRoom({ title: pushTitle, body: pushBody, tag: callTag, urgent: isUrgent });
       } else {
         const alertObj = {
           id: makeUID('call'),
@@ -678,16 +830,12 @@
           completedAt: null
         };
         applyCloudEvent({ kind: 'call', alert: alertObj });
-        await publishCloudEvent(
-          { kind: 'call', alert: alertObj },
-          {
-            title: isUrgent ? '[긴급] 더하는교회호출' : '더하는교회호출',
-            body: `${emoji} ${title}${note ? ' — ' + note : (subtitle ? ' (' + subtitle + ')' : '')}`,
-            isUrgent
-          }
-        );
+        await Promise.allSettled([
+          publishCloudEvent({ kind: 'call', alert: alertObj }),
+          sendNativeWebPushToRoom({ title: pushTitle, body: pushBody, tag: alertObj.id, urgent: isUrgent })
+        ]);
       }
-      showToast(`${emoji} [${title}] 직원들에게 호출을 보냈습니다!`);
+      showToast(`${emoji} [${title}] 직원들에게 호출·잠금푸시를 보냈습니다!`);
     } catch (e) {
       showToast(e.message);
     }
@@ -869,6 +1017,7 @@
       enableAutomaticLockScreenAlerts(false);
     } else {
       stopBackgroundKeepAlive();
+      if (nativePushSubscribed) unregisterNativeWebPush();
     }
 
     if (transportMode === 'local') {
@@ -1272,16 +1421,22 @@
         initialLoadCompleted = false;
         connectCloudSSE();
       }
+      if (role === 'staff') registerNativeWebPush(false);
       updateConnectionBadges(true);
       renderAllViews();
       showToast(`🌿 방 코드 [${roomCode}] 연결 완료!`);
     });
 
     $('settingsEnableAutoPushBtn').addEventListener('click', async () => {
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && bgKeepAliveRunning) {
+      if (nativePushSubscribed) {
         playChime(false);
-        await showSystemLockNotification('더하는교회호출 · 🔔 잠금알림 정상 작동', '별도 구독 없이 화면이 꺼져도 실시간으로 알림을 받습니다.', 'test-settings', false);
-        showToast('✅ 테스트 잠금화면 알림을 보냈습니다!');
+        const res = await sendNativeWebPushToRoom({
+          title: '더하는교회호출 · 🔔 공식 잠금푸시 테스트',
+          body: '화면이 꺼져 있거나 앱을 닫아도 이렇게 푸시가 도착합니다!',
+          tag: `test-${Date.now()}`,
+          urgent: false
+        });
+        showToast(res && res.sent > 0 ? `✅ 공식 푸시 발송 성공 (${res.sent}대 수신)!` : '✅ 테스트 푸시를 전송했습니다!');
         return;
       }
       await enableAutomaticLockScreenAlerts(true);
