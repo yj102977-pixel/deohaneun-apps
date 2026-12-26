@@ -131,12 +131,13 @@
 
           <div class="staff-toggles-row">
             <button class="toggle-glass-pill active" id="staffSoundToggleBtn" type="button">🔔 알림음 켜짐</button>
+            <button class="toggle-glass-pill active" id="staffLockPushBtn" type="button">🔒 잠금알림 대기</button>
             <button class="toggle-glass-pill" id="staffWakeLockBtn" type="button">💡 화면 유지</button>
-            <button class="toggle-glass-pill" id="staffTestSoundBtn" type="button">▶ 소리 테스트</button>
+            <button class="toggle-glass-pill" id="staffTestSoundBtn" type="button">▶ 알림 테스트</button>
           </div>
 
           <div class="unlock-audio-hint" id="unlockAudioHint">
-            ※ 아이폰·안드로이드 보안상 화면을 한 번 탭하면 실시간 알림음이 활성화됩니다.
+            🔒 화면을 한 번만 탭하면 <b>별도 앱 구독 없이</b> 화면이 꺼져도 알림음·잠금화면 배너가 자동 활성화됩니다.
           </div>
         </div>
 
@@ -228,10 +229,11 @@
           </div>
 
           <div class="ntfy-tip-box" style="margin-top:11px;">
-            <strong>🔒 화면이 꺼져도 잠금화면 푸시 받기 (ntfy 앱 연동)</strong><br />
-            무료 <b>ntfy</b> 앱에서 아래 토픽을 구독하면 폰이 잠겨 있어도 푸시 알림이 옵니다:<br />
-            <code class="topic-code" id="settingsNtfyTopic">-</code>
-            <button class="text-link-btn" id="settingsCopyNtfyBtn" type="button">복사</button>
+            <strong>🔒 화면 꺼져도 자동 잠금화면 알림 (별도 구독 없음)</strong><br />
+            <span id="settingsAutoPushStatus">직원용 화면을 열면 별도 앱 설치나 구독 없이 시스템 알림·백그라운드 수신이 자동으로 켜집니다.</span>
+            <div style="margin-top:8px;">
+              <button class="primary-glass-btn compact" id="settingsEnableAutoPushBtn" type="button" style="width:100%;">🔔 지금 자동 잠금화면 알림 켜기</button>
+            </div>
           </div>
         </div>
 

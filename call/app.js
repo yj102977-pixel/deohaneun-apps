@@ -39,6 +39,12 @@
   let selectedColor = 'mint';
   let soundEnabled = true;
   let audioUnlocked = false;
+  let bgKeepAliveEnabled = safeStorageGet('churchcall_bg_keepalive') !== 'off';
+  let bgKeepAliveRunning = false;
+  let keepAliveAudioEl = null;
+  let keepAliveBlobUrl = null;
+  let swRegistration = null;
+  let lastCloudActivityTs = Date.now();
   let wakeLockSentinel = null;
   let sseSource = null;
   let cloudReconnectTimer = null;
@@ -59,7 +65,14 @@
   };
 
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js')
+        .then((reg) => {
+          swRegistration = reg;
+          updateAutoPushStatusUI();
+        })
+        .catch(() => {});
+    });
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -158,8 +171,158 @@
   }
 
   // ========================================================================
-  // Audio Chime & Staff Alert Effects
+  // Automatic Lock-Screen Notifications & Background Keep-Alive (Zero External App!)
   // ========================================================================
+
+  function buildSilentWavBlobUrl() {
+    if (keepAliveBlobUrl) return keepAliveBlobUrl;
+    // 2 seconds of 8kHz 8-bit silent PCM WAV (~16 KB) so iOS/Android keep SSE & chime alive with screen off!
+    const sampleRate = 8000;
+    const numSamples = sampleRate * 2;
+    const buf = new ArrayBuffer(44 + numSamples);
+    const v = new DataView(buf);
+    const w = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+    w(0, 'RIFF');
+    v.setUint32(4, 36 + numSamples, true);
+    w(8, 'WAVE');
+    w(12, 'fmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, sampleRate, true);
+    v.setUint32(28, sampleRate, true);
+    v.setUint16(32, 1, true);
+    v.setUint16(34, 8, true);
+    w(36, 'data');
+    v.setUint32(40, numSamples, true);
+    new Uint8Array(buf, 44).fill(128); // 8-bit unsigned PCM silence = 128
+    keepAliveBlobUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    return keepAliveBlobUrl;
+  }
+
+  function startBackgroundKeepAlive() {
+    if (!bgKeepAliveEnabled || role !== 'staff') return;
+    if (!keepAliveAudioEl) {
+      keepAliveAudioEl = document.createElement('audio');
+      keepAliveAudioEl.loop = true;
+      keepAliveAudioEl.playsInline = true;
+      keepAliveAudioEl.setAttribute('playsinline', '');
+      keepAliveAudioEl.setAttribute('webkit-playsinline', '');
+      keepAliveAudioEl.volume = 0.001;
+      keepAliveAudioEl.src = buildSilentWavBlobUrl();
+    }
+    keepAliveAudioEl.play().then(() => {
+      bgKeepAliveRunning = true;
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: '더하는교회호출 · 실시간 수신 대기 중',
+            artist: `방 코드: ${roomCode} (화면이 꺼져도 알림 수신)`
+          });
+          navigator.mediaSession.playbackState = 'playing';
+        } catch (_) {}
+      }
+      updateAutoPushStatusUI();
+    }).catch(() => {
+      updateAutoPushStatusUI();
+    });
+  }
+
+  function stopBackgroundKeepAlive() {
+    bgKeepAliveRunning = false;
+    if (keepAliveAudioEl) {
+      try { keepAliveAudioEl.pause(); } catch (_) {}
+    }
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = 'none'; } catch (_) {}
+    }
+    updateAutoPushStatusUI();
+  }
+
+  async function enableAutomaticLockScreenAlerts(showFeedback = false) {
+    unlockAudio();
+    bgKeepAliveEnabled = true;
+    safeStorageSet('churchcall_bg_keepalive', 'on');
+
+    let perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        perm = await Notification.requestPermission();
+      } catch (_) {}
+    }
+
+    if (role === 'staff') {
+      startBackgroundKeepAlive();
+    }
+    updateAutoPushStatusUI();
+
+    if (showFeedback) {
+      if (perm === 'granted') {
+        showToast('🔒 자동 잠금화면 알림 및 백그라운드 수신이 켜졌습니다!');
+      } else if (perm === 'denied') {
+        showToast('기기 설정에서 알림 허용을 켜주시면 잠금화면 배너도 함께 뜹니다 (소리는 정상 작동).');
+      } else {
+        showToast('🔒 백그라운드 실시간 수신이 활성화되었습니다! (아이폰은 홈 화면에 추가 시 잠금 배너 지원)');
+      }
+    }
+  }
+
+  function updateAutoPushStatusUI() {
+    const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+    const staffBtn = $('staffLockPushBtn');
+    const settingsStatus = $('settingsAutoPushStatus');
+    const settingsBtn = $('settingsEnableAutoPushBtn');
+
+    if (staffBtn) {
+      const isOn = bgKeepAliveEnabled && (bgKeepAliveRunning || perm === 'granted');
+      staffBtn.classList.toggle('active', bgKeepAliveEnabled);
+      staffBtn.textContent = !bgKeepAliveEnabled
+        ? '🔓 잠금수신 꺼짐'
+        : isOn
+          ? '🔒 잠금수신 ON'
+          : '🔒 잠금수신 켜기';
+    }
+
+    if (settingsStatus) {
+      const permLabel = perm === 'granted' ? '시스템 알림 허용됨 ✅' : perm === 'denied' ? '기기 설정에서 알림 차단됨 ⚠️' : '버튼 눌러 알림 허용 필요';
+      const bgLabel = bgKeepAliveRunning ? '백그라운드 수신 유지 중 ✅' : bgKeepAliveEnabled ? '직원용 화면 탭 시 자동 시작' : '꺼짐';
+      settingsStatus.innerHTML =
+        `• 알림 권한: <b>${permLabel}</b><br/>` +
+        `• 화면 꺼짐 대기: <b>${bgLabel}</b><br/>` +
+        `• 별도 앱 설치·구독 없이 이 앱 자체에서 바로 잠금화면 알림과 소리를 받습니다.`;
+    }
+    if (settingsBtn) {
+      settingsBtn.textContent = perm === 'granted' && bgKeepAliveRunning
+        ? '✅ 자동 잠금화면 알림 작동 중 (테스트)'
+        : '🔔 지금 자동 잠금화면 알림 켜기';
+    }
+  }
+
+  async function showSystemLockNotification(title, body, tag, isUrgent = false) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const opts = {
+      body,
+      icon: './icon.svg',
+      badge: './icon.svg',
+      tag: tag || 'churchcall',
+      renotify: true,
+      requireInteraction: true,
+      vibrate: isUrgent ? [260, 100, 260, 100, 400] : [200, 90, 240],
+      data: { url: './?role=staff' }
+    };
+
+    try {
+      const reg = swRegistration || (navigator.serviceWorker && await navigator.serviceWorker.getRegistration());
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, opts);
+        return;
+      }
+    } catch (_) {}
+
+    try {
+      new Notification(title, opts);
+    } catch (_) {}
+  }
 
   function unlockAudio() {
     if (!audioCtx) {
@@ -172,6 +335,9 @@
     audioUnlocked = true;
     const hint = $('unlockAudioHint');
     if (hint) hint.style.display = 'none';
+    if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning) {
+      startBackgroundKeepAlive();
+    }
   }
 
   function playChime(isUrgent = false) {
@@ -235,15 +401,12 @@
       navigator.vibrate(alert.isUrgent ? [240, 100, 240, 100, 380] : [180, 90, 220]);
     }
     playChime(Boolean(alert.isUrgent));
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      try {
-        new Notification(`더하는교회호출 · ${alert.emoji} ${alert.title}`, {
-          body: `${alert.senderName || '목사님'} 호출${alert.note ? ' · ' + alert.note : ''}`,
-          tag: alert.id,
-          renotify: true
-        });
-      } catch {}
-    }
+    showSystemLockNotification(
+      `${alert.isUrgent ? '🚨 [긴급] ' : ''}더하는교회호출 · ${alert.emoji} ${alert.title}`,
+      `${alert.senderName || '목사님'} 호출${alert.note ? ' · ' + alert.note : (alert.subtitle ? ' · ' + alert.subtitle : '')}`,
+      alert.id,
+      Boolean(alert.isUrgent)
+    );
   }
 
   // ========================================================================
@@ -316,11 +479,13 @@
       sseSource = es;
 
       es.onopen = () => {
+        lastCloudActivityTs = Date.now();
         updateConnectionBadges(true);
         setTimeout(() => { initialLoadCompleted = true; }, 900);
       };
 
       es.onmessage = (ev) => {
+        lastCloudActivityTs = Date.now();
         try {
           const envelope = JSON.parse(ev.data);
           if (envelope.event !== 'message' || !envelope.message) return;
@@ -333,11 +498,32 @@
         clearTimeout(cloudReconnectTimer);
         cloudReconnectTimer = setTimeout(() => {
           if (transportMode === 'cloud') connectCloudSSE();
-        }, 4000);
+        }, 3000);
       };
     } catch {
       updateConnectionBadges(false);
     }
+  }
+
+  async function pollMissedCloudEvents() {
+    if (transportMode !== 'cloud') return;
+    const syncTopic = `${deriveCloudTopicBase(roomCode)}-sync`;
+    try {
+      const resp = await fetch(`https://ntfy.sh/${encodeURIComponent(syncTopic)}/json?poll=1&since=30m`, { cache: 'no-store' });
+      if (!resp.ok) return;
+      const text = await resp.text();
+      const lines = text.split('\n').filter(Boolean);
+      for (const line of lines) {
+        try {
+          const env = JSON.parse(line);
+          if (env.event === 'message' && env.message) {
+            applyCloudEvent(JSON.parse(env.message));
+          }
+        } catch (_) {}
+      }
+      lastCloudActivityTs = Date.now();
+      updateConnectionBadges(true);
+    } catch (_) {}
   }
 
   function applyServerState(newState, suppressChime) {
@@ -440,10 +626,7 @@
     const lbl = $('connModeLabel');
     const sub = $('connStatusSub');
     const banner = $('settingsConnBanner');
-    const topicEl = $('settingsNtfyTopic');
-
-    const topicBase = deriveCloudTopicBase(roomCode);
-    if (topicEl) topicEl.textContent = topicBase;
+    updateAutoPushStatusUI();
 
     if (dot) dot.classList.toggle('online', isOnline);
     if (transportMode === 'local') {
@@ -682,8 +865,10 @@
     $('churchTitleHeader').textContent = role === 'pastor' ? '더하는교회호출 · 목사님' : '더하는교회호출 · 직원';
     $('tabCallLabel').textContent = role === 'pastor' ? '목사님 호출' : '호출 수신';
 
-    if (role === 'staff' && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {});
+    if (role === 'staff') {
+      enableAutomaticLockScreenAlerts(false);
+    } else {
+      stopBackgroundKeepAlive();
     }
 
     if (transportMode === 'local') {
@@ -959,7 +1144,12 @@
   // ========================================================================
 
   function bindEvents() {
-    document.addEventListener('pointerdown', () => { if (!audioUnlocked) unlockAudio(); }, { once: true });
+    document.addEventListener('pointerdown', () => {
+      if (!audioUnlocked) {
+        if (role === 'staff') enableAutomaticLockScreenAlerts(false);
+        else unlockAudio();
+      }
+    }, { once: true });
 
     $('installPwaBtn').addEventListener('click', async () => {
       if (!deferredInstallPrompt) return;
@@ -1047,15 +1237,26 @@
       if (soundEnabled) playChime(false);
       showToast(soundEnabled ? '알림음이 켜졌습니다.' : '예배 중 무음(화면 점멸·진동) 모드로 전환했습니다.');
     });
+    $('staffLockPushBtn').addEventListener('click', () => {
+      if (bgKeepAliveEnabled && bgKeepAliveRunning) {
+        bgKeepAliveEnabled = false;
+        safeStorageSet('churchcall_bg_keepalive', 'off');
+        stopBackgroundKeepAlive();
+        showToast('잠금화면 백그라운드 대기를 껐습니다.');
+      } else {
+        enableAutomaticLockScreenAlerts(true);
+      }
+    });
     $('staffWakeLockBtn').addEventListener('click', toggleWakeLock);
-    $('staffTestSoundBtn').addEventListener('click', () => {
-      unlockAudio();
+    $('staffTestSoundBtn').addEventListener('click', async () => {
+      await enableAutomaticLockScreenAlerts(false);
       playChime(false);
       const flash = $('flashOverlay');
       flash.classList.remove('flash-active');
       void flash.offsetWidth;
       flash.classList.add('flash-active');
-      showToast('🔔 알림음 및 초록 글래스 점멸 테스트 완료!');
+      showSystemLockNotification('더하는교회호출 · 🔔 알림 테스트', '화면이 꺼져도 이렇게 잠금화면 배너와 소리가 울립니다.', 'test-alert', false);
+      showToast('🔔 알림음 + 잠금화면 배너 테스트 완료!');
     });
 
     // Settings: Room Code, Share Invites, ntfy Copy, Reset Buttons
@@ -1076,10 +1277,42 @@
       showToast(`🌿 방 코드 [${roomCode}] 연결 완료!`);
     });
 
-    $('settingsCopyNtfyBtn').addEventListener('click', () => {
-      navigator.clipboard?.writeText(deriveCloudTopicBase(roomCode)).catch(() => {});
-      showToast('ntfy 잠금화면 푸시 토픽이 복사되었습니다.');
+    $('settingsEnableAutoPushBtn').addEventListener('click', async () => {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && bgKeepAliveRunning) {
+        playChime(false);
+        await showSystemLockNotification('더하는교회호출 · 🔔 잠금알림 정상 작동', '별도 구독 없이 화면이 꺼져도 실시간으로 알림을 받습니다.', 'test-settings', false);
+        showToast('✅ 테스트 잠금화면 알림을 보냈습니다!');
+        return;
+      }
+      await enableAutomaticLockScreenAlerts(true);
     });
+
+    // Wake-up & network-recovery watchdog: catches any missed call instantly when screen unlocks or network returns
+    const handleWakeSync = () => {
+      if (document.visibilityState === 'visible') {
+        if (transportMode === 'cloud') {
+          pollMissedCloudEvents();
+          if (Date.now() - lastCloudActivityTs > 25000) connectCloudSSE();
+        }
+        if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning && audioUnlocked) {
+          startBackgroundKeepAlive();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleWakeSync);
+    window.addEventListener('pageshow', handleWakeSync);
+    window.addEventListener('online', () => {
+      if (transportMode === 'cloud') {
+        connectCloudSSE();
+        pollMissedCloudEvents();
+      }
+    });
+    // Background heartbeat every 25s keeps Staff connected even if SSE dropped quietly
+    setInterval(() => {
+      if (role === 'staff' && transportMode === 'cloud') {
+        pollMissedCloudEvents();
+      }
+    }, 25000);
 
     $('settingsResetBtnsBtn').addEventListener('click', async () => {
       if (transportMode === 'local') {
