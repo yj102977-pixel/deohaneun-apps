@@ -1,0 +1,19 @@
+{
+  "name": "LuminaCut Mobile",
+  "short_name": "LuminaCut",
+  "description": "애플 리퀴드 글래스 모바일 AI 영상 A컷·흔들림보정·색보정·CCM BGM 자동 편집 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090d1a",
+  "theme_color": "#0b1122",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

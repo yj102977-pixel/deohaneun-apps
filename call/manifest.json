@@ -1,0 +1,19 @@
+{
+  "name": "더하는교회호출",
+  "short_name": "더하는교회호출",
+  "description": "더하는교회 목사님용·직원용 실시간 애플 리퀴드 글래스 호출 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#04120c",
+  "theme_color": "#062016",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

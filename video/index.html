@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090e1d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LuminaCut" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>LuminaCut Mobile — 애플 리퀴드 글래스 AI 영상 편집</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Ambient Liquid Glass Sanctuary Aurora Background -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="aurora-orb orb-1"></div>
+    <div class="aurora-orb orb-2"></div>
+    <div class="aurora-orb orb-3"></div>
+  </div>
+
+  <!-- Mobile App Shell (edge-to-edge on phones, sleek Liquid Glass frame on desktop) -->
+  <div class="app-shell" id="appShell">
+
+    <!-- Top Liquid Glass Header -->
+    <header class="glass-header">
+      <div class="brand-group">
+        <div class="brand-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M8 6.5L18 12L8 17.5V6.5Z" fill="white"/>
+            <circle cx="18.5" cy="5.5" r="2.2" fill="#FDE68A"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">LuminaCut</div>
+          <div class="brand-sub" id="connectionSub">엔진 확인 중...</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button class="glass-pill-btn subtle mode-pill" id="engineModeToggleBtn" type="button" title="탭해서 폰 단독 / 맥 엔진 전환">
+          📱 폰 단독
+        </button>
+        <button class="glass-pill-btn subtle" id="installPwaBtn" style="display:none;" type="button">
+          <span>앱 설치</span>
+        </button>
+        <div class="summary-chip" id="headerSummaryChip">0컷 · 0.0초</div>
+      </div>
+    </header>
+
+    <!-- Scrollable Main Content Viewport -->
+    <main class="main-scroll" id="mainScroll">
+
+      <!-- ==================== TAB 1: IMPORT ==================== -->
+      <section class="tab-panel active" id="panel-import" data-tab="import">
+        <div class="hero-glass-card">
+          <div class="hero-badge">✦ iOS · Android 동일 애플 글래스 AI 편집</div>
+          <h1 class="hero-title">폰으로 찍은 영상,<br />프로 작품처럼 자동 완성</h1>
+          <p class="hero-desc">
+            영상을 올리면 AI가 <b>A컷 자동 선별</b>, <b>시작·끝 흔들림 정리</b>,
+            <b>색보정·짐벌 안정화</b>, <b>어울리는 CCM 구간 추천</b>까지 한 번에 완성합니다.
+          </p>
+
+          <div class="hero-cta-row">
+            <label class="primary-glass-btn" for="videoFileInput">
+              <span class="btn-icon">＋</span>
+              <span>폰 영상 선택하기</span>
+            </label>
+            <input id="videoFileInput" type="file" accept="video/*" multiple hidden />
+
+            <button class="secondary-glass-btn" id="loadDemoBtn" type="button">
+              <span>✨ 샘플로 체험</span>
+            </button>
+          </div>
+
+          <div class="upload-progress-wrap" id="uploadProgressWrap" style="display:none;">
+            <div class="upload-progress-label">
+              <span id="uploadProgressText">영상 업로드 중...</span>
+              <span id="uploadProgressPct">0%</span>
+            </div>
+            <div class="glass-progress-track">
+              <div class="glass-progress-fill" id="uploadProgressBar" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-header-row" id="importedSectionHeader" style="display:none;">
+          <div>
+            <h2 class="section-title">불러온 촬영본 <span class="count-pill" id="importedCountPill">0</span></h2>
+            <p class="section-sub">분석 전 필요 없는 영상은 삭제하고, 추가 촬영본을 더 올릴 수 있어요.</p>
+          </div>
+          <button class="text-danger-btn" id="clearAllBtn" type="button">전체 비우기</button>
+        </div>
+
+        <div class="clip-import-grid" id="importClipList"></div>
+
+        <!-- Sticky Action CTA to launch AI A-Cut & Trim Analysis -->
+        <div class="action-card-glass" id="startAnalyzeCard" style="display:none;">
+          <div class="action-card-info">
+            <div class="action-card-title">준비 완료! AI A컷 선별을 시작할까요?</div>
+            <div class="action-card-sub">선명도·흔들림·노출을 분석해 베스트 컷과 자연스러운 시작·끝점을 찾아줍니다.</div>
+          </div>
+          <button class="primary-glass-btn full-width glow" id="runAnalyzeBtn" type="button">
+            <span>✦ AI A컷 자동 선별 & 구간 다듬기 시작</span>
+          </button>
+        </div>
+
+        <div class="feature-pillars" id="emptyFeaturePillars">
+          <div class="pillar-glass">
+            <div class="pillar-icon">🎯</div>
+            <div class="pillar-name">AI A컷 & 끝점 다듬기</div>
+            <div class="pillar-text">들고 내릴 때 흔들리는 앞·뒤 구간 자동 컷</div>
+          </div>
+          <div class="pillar-glass">
+            <div class="pillar-icon">🎥</div>
+            <div class="pillar-name">흔들림 · 프로 색보정</div>
+            <div class="pillar-text">2-패스 광학 안정화 & 워십·시네마 색감</div>
+          </div>
+          <div class="pillar-glass">
+            <div class="pillar-icon">🎵</div>
+            <div class="pillar-name">CCM 검색 & 구간 추천</div>
+            <div class="pillar-text">후렴 클라이맥스 AI 추천 + 터치 구간 조절</div>
+          </div>
+          <div class="pillar-glass">
+            <div class="pillar-icon">📐</div>
+            <div class="pillar-name">가로 16:9 · 세로 9:16</div>
+            <div class="pillar-text">릴스·쇼츠부터 유튜브 예배영상까지 자유 전환</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: A-CUT & SMART TRIM ==================== -->
+      <section class="tab-panel" id="panel-curate" data-tab="curate">
+        <div class="glass-card compact-banner" id="curateSummaryCard">
+          <div class="banner-top-row">
+            <div>
+              <div class="eyebrow">AI CURATION & NATURAL TRIM</div>
+              <h2 class="card-heading" id="curateHeadline">AI A컷 선별 결과</h2>
+            </div>
+            <button class="glass-pill-btn" id="reAnalyzeBtn" type="button">↻ 재분석</button>
+          </div>
+          <p class="card-sub" id="curateSubtext">영상을 불러온 뒤 AI 분석을 실행하면 베스트 컷이 여기에 표시됩니다.</p>
+          <div class="stats-pill-row" id="curateStatsRow"></div>
+        </div>
+
+        <div class="curate-clip-stack" id="curateClipList"></div>
+
+        <div class="next-step-footer" id="curateNextFooter" style="display:none;">
+          <button class="primary-glass-btn full-width" id="goToProEditBtn" type="button">
+            <span>다음: 색보정 · 흔들림 보정 · 비율 선택 →</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: PRO EDIT (RATIO / STABILIZE / COLOR) ==================== -->
+      <section class="tab-panel" id="panel-edit" data-tab="edit">
+        <!-- Live Morphing Preview Stage -->
+        <div class="glass-card preview-stage-card">
+          <div class="stage-top-bar">
+            <div class="ratio-segment" role="group" aria-label="화면 비율 선택">
+              <button class="seg-btn active" id="ratio9x16Btn" data-ratio="9:16" type="button">
+                <span>📱 세로형 9:16</span>
+              </button>
+              <button class="seg-btn" id="ratio16x9Btn" data-ratio="16:9" type="button">
+                <span>🖥 가로형 16:9</span>
+              </button>
+            </div>
+            <button class="glass-pill-btn subtle" id="compareBeforeAfterBtn" type="button">
+              원본 비교
+            </button>
+          </div>
+
+          <div class="preview-viewport-outer">
+            <div class="preview-frame ratio-9-16" id="livePreviewFrame">
+              <video id="stagePreviewVideo" playsinline webkit-playsinline muted loop preload="metadata"></video>
+              <img id="stageGpuPreviewImg" alt="CoreImage GPU 색보정 미리보기" style="display:none;" />
+              <div class="preview-vignette-overlay" id="previewVignetteOverlay"></div>
+              <div class="preview-empty-msg" id="previewEmptyMsg">
+                <span>선택된 A컷 영상이 없습니다</span>
+              </div>
+              <div class="preview-hud-badges">
+                <span class="hud-pill" id="hudRatioBadge">9:16 세로</span>
+                <span class="hud-pill accent" id="hudStabBadge">짐벌 안정화</span>
+                <span class="hud-pill gold" id="hudColorBadge">워십 웜골드</span>
+              </div>
+              <button class="preview-play-fab" id="stagePlayToggleBtn" type="button" aria-label="재생/일시정지">
+                ▶
+              </button>
+            </div>
+          </div>
+
+          <div class="stage-bottom-bar">
+            <div class="clip-switcher-pills" id="stageClipPills"></div>
+            <button class="glass-pill-btn subtle" id="refreshGpuFrameBtn" type="button">
+              ✦ 실제 GPU 보정 확인
+            </button>
+          </div>
+        </div>
+
+        <!-- Framing Mode (Fill vs Glass Blur Fit) -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>화면 채우기 방식</h3>
+            <span class="mini-hint">가로↔세로 전환 시 유용</span>
+          </div>
+          <div class="two-col-pills">
+            <button class="choice-glass-btn active" id="frameFillBtn" data-framing="smartFill" type="button">
+              <div class="choice-title">꽉 채우기 (풀스크린)</div>
+              <div class="choice-desc">중앙 기준 프로 크롭 · 여백 없음</div>
+            </button>
+            <button class="choice-glass-btn" id="frameGlassBtn" data-framing="glassBlurFit" type="button">
+              <div class="choice-title">글래스 블러 배경</div>
+              <div class="choice-desc">원본 구도 보존 + 은은한 블러 배경</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Optical Stabilization Control -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>🎥 흔들림 보정 (Optical Stabilization)</h3>
+            <span class="mini-badge cyan" id="stabEffectBadge">짐벌급 2-패스 안정화</span>
+          </div>
+          <p class="card-sub">Apple Vision 모션 추적으로 손떨림을 부드럽게 펴고, 검은 테두리 없이 자동 줌 보정합니다.</p>
+          <div class="three-col-pills" id="stabSelector">
+            <button class="choice-glass-btn" data-stab="off" type="button">
+              <div class="choice-title">끄기</div>
+              <div class="choice-desc">원본 움직임</div>
+            </button>
+            <button class="choice-glass-btn" data-stab="standard" type="button">
+              <div class="choice-title">표준 보정</div>
+              <div class="choice-desc">자연스러운 핸드헬드</div>
+            </button>
+            <button class="choice-glass-btn active" data-stab="cinematic" type="button">
+              <div class="choice-title">시네마틱 짐벌</div>
+              <div class="choice-desc">프로급 강력 안정화</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Pro Color Grading Presets & Fine Sliders -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>🎨 프로 색보정 (Color Grading)</h3>
+            <button class="text-link-btn" id="resetColorBtn" type="button">기본값</button>
+          </div>
+
+          <div class="color-preset-strip" id="colorPresetStrip">
+            <button class="preset-chip active" data-preset="worshipWarm" type="button">
+              <span class="swatch sw-warm"></span><span>워십 웜골드</span>
+            </button>
+            <button class="preset-chip" data-preset="naturalPro" type="button">
+              <span class="swatch sw-natural"></span><span>클린 프로</span>
+            </button>
+            <button class="preset-chip" data-preset="cinemaTeal" type="button">
+              <span class="swatch sw-cinema"></span><span>시네마 틸</span>
+            </button>
+            <button class="preset-chip" data-preset="brightGrace" type="button">
+              <span class="swatch sw-bright"></span><span>브라이트 은혜</span>
+            </button>
+            <button class="preset-chip" data-preset="filmSoft" type="button">
+              <span class="swatch sw-film"></span><span>필름 소프트</span>
+            </button>
+            <button class="preset-chip" data-preset="original" type="button">
+              <span class="swatch sw-orig"></span><span>원본</span>
+            </button>
+          </div>
+
+          <div class="sliders-stack">
+            <div class="slider-row">
+              <div class="slider-meta"><span>노출 (밝기)</span><span id="valExposure">+0.08</span></div>
+              <input type="range" id="sliderExposure" min="-0.6" max="0.6" step="0.02" value="0.08" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta"><span>대비 (선명감)</span><span id="valContrast">1.06</span></div>
+              <input type="range" id="sliderContrast" min="0.80" max="1.30" step="0.02" value="1.06" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta"><span>채도 (생기)</span><span id="valSaturation">1.08</span></div>
+              <input type="range" id="sliderSaturation" min="0.60" max="1.45" step="0.02" value="1.08" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta"><span>색온도 (따뜻함)</span><span id="valWarmth">+0.12</span></div>
+              <input type="range" id="sliderWarmth" min="-0.7" max="0.7" step="0.02" value="0.12" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta"><span>시네마 비네팅</span><span id="valVignette">22%</span></div>
+              <input type="range" id="sliderVignette" min="0" max="0.85" step="0.02" value="0.22" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Natural Transitions -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>✨ 컷 전환 효과</h3>
+            <span class="mini-hint" id="valTransDur">0.45초</span>
+          </div>
+          <div class="three-col-pills" id="transSelector">
+            <button class="choice-glass-btn active" data-trans="dissolve" type="button">
+              <div class="choice-title">크로스 디졸브</div>
+              <div class="choice-desc">부드러운 겹침</div>
+            </button>
+            <button class="choice-glass-btn" data-trans="softDip" type="button">
+              <div class="choice-title">소프트 딥</div>
+              <div class="choice-desc">은은한 암전 전환</div>
+            </button>
+            <button class="choice-glass-btn" data-trans="cleanCut" type="button">
+              <div class="choice-title">클린 컷</div>
+              <div class="choice-desc">리듬감 있는 컷</div>
+            </button>
+          </div>
+          <div class="slider-row" style="margin-top: 12px;">
+            <div class="slider-meta"><span>전환 길이</span><span id="valTransDurSlider">0.45초</span></div>
+            <input type="range" id="sliderTransDur" min="0.20" max="1.10" step="0.05" value="0.45" />
+          </div>
+        </div>
+
+        <div class="next-step-footer">
+          <button class="primary-glass-btn full-width" id="goToCcmBtn" type="button">
+            <span>다음: CCM BGM 추천 · 구간 조절 & 완성 →</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: CCM BGM & EXPORT ==================== -->
+      <section class="tab-panel" id="panel-ccm" data-tab="ccm">
+        <!-- AI Mood Match Banner -->
+        <div class="glass-card mood-match-card">
+          <div class="eyebrow">AI CCM SOUNDTRACK RECOMMENDER</div>
+          <div class="mood-headline-row">
+            <h2 class="card-heading" id="moodTitleText">따뜻한 은혜 · 교제</h2>
+            <span class="mini-badge gold" id="moodDurationPill">영상 길이 0.0초</span>
+          </div>
+          <p class="card-sub" id="moodReasonText">영상의 밝기·색감·움직임을 분석해 가장 어울리는 CCM과 하이라이트 구간을 추천합니다.</p>
+        </div>
+
+        <!-- Active CCM Track & Interactive AI Waveform Section Editor -->
+        <div class="glass-card waveform-studio-card" id="activeBgmStudio" style="display:none;">
+          <div class="bgm-active-header">
+            <div class="bgm-disc-badge">🎵</div>
+            <div class="bgm-title-col">
+              <div class="bgm-track-title" id="activeBgmTitle">선택된 CCM</div>
+              <div class="bgm-track-artist" id="activeBgmArtist">아티스트</div>
+            </div>
+            <button class="glass-circle-btn" id="bgmPlayPauseBtn" type="button" aria-label="구간 미리듣기">
+              ▶
+            </button>
+          </div>
+
+          <div class="ai-segment-banner">
+            <span class="ai-spark">✦ AI 구간 추천</span>
+            <span id="activeBgmReason">후렴 하이라이트 구간을 추천했어요</span>
+          </div>
+
+          <!-- Interactive 120-bar Waveform + Touch Range Selector -->
+          <div class="waveform-editor-wrap">
+            <div class="waveform-time-header">
+              <span>시작 <strong id="bgmStartLabel">0:00</strong></span>
+              <span class="window-len-pill" id="bgmWindowLenLabel">선택 15.0초</span>
+              <span>끝 <strong id="bgmEndLabel">0:15</strong></span>
+            </div>
+
+            <div class="waveform-stage" id="waveformStage">
+              <div class="waveform-bars" id="waveformBars"></div>
+              <!-- AI Recommended Ghost Marker -->
+              <div class="waveform-ai-ghost" id="waveformAiGhost" title="AI 추천 구간"></div>
+              <!-- User Adjustable Selected Glass Window -->
+              <div class="waveform-window" id="waveformWindow">
+                <div class="wf-handle wf-handle-left" id="wfHandleLeft" aria-label="시작점 조절">
+                  <span></span>
+                </div>
+                <div class="wf-drag-body" id="wfDragBody">
+                  <span class="wf-drag-hint">⇄ 구간 이동</span>
+                </div>
+                <div class="wf-handle wf-handle-right" id="wfHandleRight" aria-label="끝점 조절">
+                  <span></span>
+                </div>
+              </div>
+              <!-- Live Audio Playhead -->
+              <div class="waveform-playhead" id="waveformPlayhead" style="left:0%; display:none;"></div>
+            </div>
+
+            <div class="waveform-axis">
+              <span>0:00</span>
+              <span id="bgmMidTimeLabel">0:30</span>
+              <span id="bgmTotalTimeLabel">1:00</span>
+            </div>
+          </div>
+
+          <!-- Quick Section Presets (AI 추천 / 도입부 / 후렴 / 엔딩) -->
+          <div class="section-presets-row" id="bgmSectionPresets"></div>
+
+          <!-- Audio Mix Sliders -->
+          <div class="sliders-stack compact-sliders">
+            <div class="slider-row">
+              <div class="slider-meta"><span>🎵 CCM 배경음악 볼륨</span><span id="valBgmVol">82%</span></div>
+              <input type="range" id="sliderBgmVol" min="0" max="1" step="0.02" value="0.82" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-meta"><span>🎤 원본 영상 현장음</span><span id="valOrigVol">28%</span></div>
+              <input type="range" id="sliderOrigVol" min="0" max="1" step="0.02" value="0.28" />
+            </div>
+          </div>
+
+          <audio id="bgmPreviewAudio" preload="auto"></audio>
+        </div>
+
+        <!-- YouTube CCM Live Search + Upload Own Audio -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3 id="ccmSearchHeading">🔍 CCM 검색 (실시간 · 내 폰 음원)</h3>
+            <label class="text-link-btn" for="customAudioInput" style="cursor:pointer;">+ 폰 음원 추가</label>
+            <input id="customAudioInput" type="file" accept="audio/*" hidden />
+          </div>
+
+          <div class="search-bar-glass">
+            <input
+              type="search"
+              id="ccmSearchInput"
+              placeholder="CCM 곡명·찬양팀 또는 유튜브 링크 붙여넣기..."
+              autocomplete="off"
+            />
+            <button class="search-go-btn" id="ccmSearchBtn" type="button">검색</button>
+          </div>
+
+          <div class="quick-search-tags" id="quickCcmTags">
+            <button class="tag-chip" data-q="마커스워십" type="button">#마커스워십</button>
+            <button class="tag-chip" data-q="어노인팅" type="button">#어노인팅</button>
+            <button class="tag-chip" data-q="제이어스" type="button">#제이어스</button>
+            <button class="tag-chip" data-q="위러브" type="button">#위러브</button>
+            <button class="tag-chip" data-q="손경민 은혜" type="button">#손경민</button>
+            <button class="tag-chip" data-q="잔잔한 CCM 피아노 MR" type="button">#피아노MR</button>
+          </div>
+
+          <div class="yt-search-results" id="ytSearchResults"></div>
+        </div>
+
+        <!-- Curated Recommended CCM List -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>✨ 이 영상에 어울리는 추천 CCM</h3>
+            <span class="mini-hint">탭하면 바로 구간 분석</span>
+          </div>
+          <div class="curated-ccm-list" id="curatedCcmList"></div>
+        </div>
+
+        <!-- Final Pro Render & Save to Phone Card -->
+        <div class="glass-card export-hero-card">
+          <div class="export-summary-grid" id="exportSummaryGrid"></div>
+
+          <button class="primary-glass-btn full-width glow large-cta" id="startExportBtn" type="button">
+            <span>🎬 프로 영상 자동 완성하기</span>
+          </button>
+
+          <div class="export-progress-box" id="exportProgressBox" style="display:none;">
+            <div class="upload-progress-label">
+              <span id="exportStageMsg">프로 렌더링 준비 중...</span>
+              <span id="exportPctLabel">0%</span>
+            </div>
+            <div class="glass-progress-track">
+              <div class="glass-progress-fill shimmer" id="exportProgressBar" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div class="export-complete-box" id="exportCompleteBox" style="display:none;">
+            <div class="complete-badge">✓ 프로 영상 완성!</div>
+            <video id="finalExportVideo" playsinline webkit-playsinline controls></video>
+            <div class="complete-meta" id="exportCompleteMeta"></div>
+            <div class="complete-actions">
+              <button class="primary-glass-btn" id="shareSaveVideoBtn" type="button">
+                <span>📲 폰 사진첩에 저장 / 공유</span>
+              </button>
+              <a class="secondary-glass-btn" id="directDownloadLink" href="#" download>
+                <span>⬇ MP4 다운로드</span>
+              </a>
+            </div>
+            <button class="primary-glass-btn full-width glow" id="goToPublishFromExportBtn" type="button" style="margin-top:4px;">
+              <span>🚀 인스타 · 유튜브 컨펌 & 자동 업로드 →</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: SNS ACCOUNT LINK & AUTO PUBLISH ==================== -->
+      <section class="tab-panel" id="panel-publish" data-tab="publish">
+        <div class="glass-card mood-match-card">
+          <div class="eyebrow">AUTO PUBLISH · YOUTUBE & INSTAGRAM</div>
+          <h2 class="card-heading">계정 연동 · 컨펌 후 자동 업로드</h2>
+          <p class="card-sub">
+            유튜브(Shorts/일반)와 인스타그램(Reels) 계정을 연결해 두면, AI가 작성한 제목·캡션·해시태그를
+            <b>최종 컨펌한 뒤 렌더링부터 업로드까지 자동으로 처리</b>합니다.
+          </p>
+        </div>
+
+        <!-- Connected Accounts Card -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>🔗 SNS 계정 연동</h3>
+            <span class="mini-hint" id="socialEngineModeHint">OAuth 2.0 안전 연결</span>
+          </div>
+
+          <!-- YouTube Account Row -->
+          <div class="social-account-box" id="ytAccountBox">
+            <div class="social-row-top">
+              <div class="social-brand-icon yt-icon">▶</div>
+              <div class="social-account-meta">
+                <div class="social-platform-name">YouTube <span class="status-dot" id="ytStatusBadge">미연결</span></div>
+                <div class="social-account-detail" id="ytAccountDetail">채널을 연결하면 Shorts/영상을 자동 업로드합니다.</div>
+              </div>
+              <button class="glass-pill-btn" id="toggleYtSetupBtn" type="button">연동</button>
+            </div>
+
+            <div class="social-setup-drawer" id="ytSetupDrawer" style="display:none;">
+              <div class="setup-guide-box" id="ytSetupGuideText">
+                <b>YouTube 연동 방법 (Google Cloud OAuth 2.0)</b><br />
+                1) Google Cloud에서 YouTube Data API v3 사용 설정 후 OAuth 클라이언트 ID 발급<br />
+                2) 승인된 리디렉션 URI에 아래 주소를 등록 후 <b>Google 로그인으로 연결</b> 클릭<br />
+                <code class="redirect-uri-code" id="ytRedirectCode">http://127.0.0.1:8765/api/social/youtube/callback</code>
+                <button class="text-link-btn" id="copyYtRedirectBtn" type="button">복사</button>
+              </div>
+              <div class="setup-field-group" id="ytOAuthFields">
+                <input class="glass-input" id="ytClientIdInput" type="text" placeholder="Google OAuth Client ID" />
+                <input class="glass-input" id="ytClientSecretInput" type="password" placeholder="Google OAuth Client Secret" />
+                <div class="setup-btn-row">
+                  <button class="secondary-glass-btn" id="saveYtCredsBtn" type="button">키 저장</button>
+                  <button class="primary-glass-btn" id="startYtOAuthBtn" type="button">Google 로그인으로 연결</button>
+                </div>
+              </div>
+              <div class="setup-divider"><span>또는 OAuth Access Token 직접 입력</span></div>
+              <div class="setup-field-group">
+                <input class="glass-input" id="ytAccessTokenInput" type="password" placeholder="YouTube Access Token (youtube.upload 권한)" />
+                <div class="setup-btn-row">
+                  <button class="primary-glass-btn" id="connectYtTokenBtn" type="button">토큰으로 연결·확인</button>
+                  <button class="text-danger-btn" id="disconnectYtBtn" type="button" style="display:none;">연결 해제</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Instagram Account Row -->
+          <div class="social-account-box" id="igAccountBox" style="margin-top:10px;">
+            <div class="social-row-top">
+              <div class="social-brand-icon ig-icon">◎</div>
+              <div class="social-account-meta">
+                <div class="social-platform-name">Instagram Reels <span class="status-dot" id="igStatusBadge">미연결</span></div>
+                <div class="social-account-detail" id="igAccountDetail">프로페셔널(크리에이터/비즈니스) 계정에 릴스를 자동 게시합니다.</div>
+              </div>
+              <button class="glass-pill-btn" id="toggleIgSetupBtn" type="button">연동</button>
+            </div>
+
+            <div class="social-setup-drawer" id="igSetupDrawer" style="display:none;">
+              <div class="setup-guide-box" id="igSetupGuideText">
+                <b>Instagram Reels 연동 방법 (Meta Graph API)</b><br />
+                1) 인스타 설정 → 프로페셔널 계정 전환(무료) &amp; Facebook 페이지 연결<br />
+                2) Meta 앱 OAuth 로그인 또는 Graph API 액세스 토큰 입력 (별도 호스팅 불필요 · MP4 직접 전송)<br />
+                <code class="redirect-uri-code" id="igRedirectCode">http://127.0.0.1:8765/api/social/instagram/callback</code>
+                <button class="text-link-btn" id="copyIgRedirectBtn" type="button">복사</button>
+              </div>
+              <div class="setup-field-group" id="igOAuthFields">
+                <input class="glass-input" id="igAppIdInput" type="text" placeholder="Meta App ID" />
+                <input class="glass-input" id="igAppSecretInput" type="password" placeholder="Meta App Secret" />
+                <div class="setup-btn-row">
+                  <button class="secondary-glass-btn" id="saveIgCredsBtn" type="button">키 저장</button>
+                  <button class="primary-glass-btn" id="startIgOAuthBtn" type="button">Meta 로그인으로 연결</button>
+                </div>
+              </div>
+              <div class="setup-divider"><span>또는 Instagram Access Token 직접 입력</span></div>
+              <div class="setup-field-group">
+                <input class="glass-input" id="igAccessTokenInput" type="password" placeholder="Meta / Instagram Access Token" />
+                <input class="glass-input" id="igUserIdInput" type="text" placeholder="IG Business Account ID (비워두면 자동 탐색)" />
+                <div class="setup-btn-row">
+                  <button class="primary-glass-btn" id="connectIgTokenBtn" type="button">토큰으로 연결·확인</button>
+                  <button class="text-danger-btn" id="disconnectIgBtn" type="button" style="display:none;">연결 해제</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Title, Caption, Hashtags & Platform Options -->
+        <div class="glass-card">
+          <div class="card-row-title">
+            <h3>✍️ 업로드 문구 &amp; 플랫폼 설정</h3>
+            <button class="glass-pill-btn subtle" id="generateAiDraftBtn" type="button">✦ AI 문구 자동 작성</button>
+          </div>
+
+          <div class="platform-check-row">
+            <button class="choice-glass-btn active" id="togglePubYouTubeBtn" type="button">
+              <div class="choice-title">▶ YouTube 업로드</div>
+              <div class="choice-desc" id="pubYtSubLabel">Shorts / 일반 자동 판별</div>
+            </button>
+            <button class="choice-glass-btn active" id="togglePubInstagramBtn" type="button">
+              <div class="choice-title">◎ Instagram Reels</div>
+              <div class="choice-desc" id="pubIgSubLabel">릴스 + 피드 동시 게시</div>
+            </button>
+          </div>
+
+          <div class="form-stack">
+            <label class="glass-field-label">
+              <span>YouTube 제목</span>
+              <input class="glass-input" id="pubTitleInput" type="text" maxlength="100" placeholder="예: 주일 예배 은혜의 하이라이트 #Shorts" />
+            </label>
+            <label class="glass-field-label">
+              <span>Instagram 캡션 · YouTube 설명</span>
+              <textarea class="glass-textarea" id="pubCaptionInput" rows="4" placeholder="영상 설명과 은혜의 나눔을 입력하세요..."></textarea>
+            </label>
+            <label class="glass-field-label">
+              <span>해시태그</span>
+              <input class="glass-input" id="pubHashtagsInput" type="text" placeholder="#주일예배 #CCM #워십 #Shorts #릴스" />
+            </label>
+
+            <div class="pub-options-row">
+              <label class="glass-field-label" style="flex:1;">
+                <span>YouTube 공개 범위</span>
+                <select class="glass-select" id="pubPrivacySelect">
+                  <option value="unlisted">일부 공개 (링크 공유 · 안전 추천)</option>
+                  <option value="public">전체 공개 (즉시 공개)</option>
+                  <option value="private">비공개 (나만 보기)</option>
+                </select>
+              </label>
+              <label class="toggle-chip-label">
+                <input type="checkbox" id="pubShareToFeedCheck" checked />
+                <span>인스타 피드 동시 게시</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Final Confirm & Auto-Upload Action Card -->
+        <div class="glass-card export-hero-card">
+          <div class="card-row-title">
+            <h3>🚀 컨펌 후 자동 업로드</h3>
+            <span class="mini-badge gold">최종 확인 후 실행</span>
+          </div>
+          <p class="card-sub" style="margin-bottom:12px;">
+            아래 버튼을 누르면 최종 컨펌 창이 열립니다. 컨펌하시면 영상 완성부터 연동된 유튜브·인스타그램 게시까지 자동으로 완료됩니다.
+          </p>
+
+          <button class="primary-glass-btn full-width glow large-cta" id="openConfirmPublishBtn" type="button">
+            <span>✦ 최종 컨펌 후 자동 업로드</span>
+          </button>
+
+          <button class="secondary-glass-btn full-width" id="quickNativeShareBtn" type="button" style="margin-top:8px;">
+            <span>📲 API 연동 없이 캡션 복사 → 폰 인스타·유튜브 앱으로 바로 공유</span>
+          </button>
+
+          <!-- Multi-Platform Live Upload Progress -->
+          <div class="publish-status-panel" id="publishStatusPanel" style="display:none;">
+            <div class="publish-overall-msg" id="publishOverallMsg">자동 업로드 준비 중...</div>
+
+            <div class="platform-progress-card" id="ytPubProgressCard" style="display:none;">
+              <div class="upload-progress-label">
+                <span>▶ YouTube · <strong id="ytPubMsg">대기 중</strong></span>
+                <span id="ytPubPct">0%</span>
+              </div>
+              <div class="glass-progress-track">
+                <div class="glass-progress-fill" id="ytPubBar" style="width:0%"></div>
+              </div>
+              <a class="published-link-btn" id="ytPubLink" href="#" target="_blank" rel="noopener" style="display:none;">
+                ▶ 업로드된 YouTube 영상 열기 ↗
+              </a>
+              <div class="pub-err-text" id="ytPubErr" style="display:none;"></div>
+            </div>
+
+            <div class="platform-progress-card" id="igPubProgressCard" style="display:none;">
+              <div class="upload-progress-label">
+                <span>◎ Instagram · <strong id="igPubMsg">대기 중</strong></span>
+                <span id="igPubPct">0%</span>
+              </div>
+              <div class="glass-progress-track">
+                <div class="glass-progress-fill" id="igPubBar" style="width:0%"></div>
+              </div>
+              <a class="published-link-btn" id="igPubLink" href="#" target="_blank" rel="noopener" style="display:none;">
+                ◎ 게시된 Instagram Reels 열기 ↗
+              </a>
+              <div class="pub-err-text" id="igPubErr" style="display:none;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Apple Liquid Glass Pill Bottom Tab Bar (5 Tabs) -->
+    <nav class="liquid-tab-bar five-tabs" role="tablist" aria-label="편집 단계">
+      <div class="tab-active-capsule" id="tabActiveCapsule"></div>
+
+      <button class="tab-item active" data-tab="import" role="tab" aria-selected="true" type="button">
+        <span class="tab-icon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="16" rx="4"/>
+            <path d="M12 8v8M8 12h8"/>
+          </svg>
+        </span>
+        <span class="tab-label">불러오기</span>
+      </button>
+
+      <button class="tab-item" data-tab="curate" role="tab" aria-selected="false" type="button">
+        <span class="tab-icon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3l2.2 5.4L20 10.6l-5.4 2.2L12 18.5l-2.2-5.7L4 10.6l5.8-2.2L12 3z"/>
+          </svg>
+        </span>
+        <span class="tab-label">A컷</span>
+      </button>
+
+      <button class="tab-item" data-tab="edit" role="tab" aria-selected="false" type="button">
+        <span class="tab-icon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3.5"/>
+            <path d="M4 12h4.5M15.5 12H20M12 4v4.5M12 15.5V20"/>
+          </svg>
+        </span>
+        <span class="tab-label">보정</span>
+      </button>
+
+      <button class="tab-item" data-tab="ccm" role="tab" aria-selected="false" type="button">
+        <span class="tab-icon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 18V6l11-2v12"/>
+            <circle cx="6.5" cy="18" r="2.5"/>
+            <circle cx="17.5" cy="16" r="2.5"/>
+          </svg>
+        </span>
+        <span class="tab-label">CCM</span>
+      </button>
+
+      <button class="tab-item" data-tab="publish" role="tab" aria-selected="false" type="button">
+        <span class="tab-icon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 19V5M5 12l7-7 7 7"/>
+          </svg>
+        </span>
+        <span class="tab-label">업로드</span>
+      </button>
+    </nav>
+
+    <!-- Apple Liquid Glass Final Publish Confirmation Sheet -->
+    <div class="confirm-modal-backdrop" id="confirmPublishModal" style="display:none;">
+      <div class="confirm-glass-sheet">
+        <div class="eyebrow">FINAL CONFIRMATION</div>
+        <h3 class="confirm-title">업로드 전 최종 컨펌</h3>
+        <div class="confirm-summary-box" id="confirmSummaryBox"></div>
+        <div class="confirm-warning" id="confirmWarningBox" style="display:none;"></div>
+        <div class="confirm-btn-row">
+          <button class="secondary-glass-btn" id="cancelConfirmPublishBtn" type="button">수정하기</button>
+          <button class="primary-glass-btn glow" id="executeConfirmedPublishBtn" type="button">✓ 컨펌 · 자동 업로드</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Global Busy Overlay (AI Analysis / CCM Download) -->
+    <div class="busy-overlay" id="busyOverlay" style="display:none;">
+      <div class="busy-glass-sheet">
+        <div class="liquid-spinner"></div>
+        <div class="busy-title" id="busyTitle">AI 분석 중...</div>
+        <div class="busy-sub" id="busySub">잠시만 기다려 주세요</div>
+      </div>
+    </div>
+
+    <!-- Glass Toast -->
+    <div class="glass-toast" id="glassToast"></div>
+  </div>
+
+  <script src="./ondevice-engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
