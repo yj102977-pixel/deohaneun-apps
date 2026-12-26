@@ -164,8 +164,8 @@
       pill.classList.add('standalone');
       pill.classList.remove('mac-linked');
       sub.textContent = '폰 자체 AI 엔진 · 맥 없이 오프라인 구동';
-      if (ccmHeading) ccmHeading.textContent = '🔍 CCM 검색 (Apple Music · 폰 음원)';
-      if (ccmInput) ccmInput.placeholder = 'CCM 곡명·찬양팀 검색 (또는 우측 + 폰 음원 추가)';
+      if (ccmHeading) ccmHeading.textContent = '🔍 CCM · 유튜브 링크 검색 (폰 단독 지원)';
+      if (ccmInput) ccmInput.placeholder = 'CCM 곡명·찬양팀 또는 유튜브 링크 붙여넣기...';
     } else {
       pill.textContent = '💻 맥 엔진';
       pill.classList.add('mac-linked');
@@ -1004,13 +1004,8 @@
       return;
     }
 
-    if (isStandalone() && isYTUrl) {
-      showToast('유튜브 직접 추출은 맥 연결 모드에서 가능합니다. 폰 단독에서는 곡명 검색이나 [+ 폰 음원 추가]를 이용해 주세요.');
-      return;
-    }
-
     const box = $('ytSearchResults');
-    box.innerHTML = `<div class="mini-hint" style="padding:8px 2px;">CCM 검색 중...</div>`;
+    box.innerHTML = `<div class="mini-hint" style="padding:8px 2px;">${isYTUrl ? '유튜브 링크 제목 확인 및 CCM 매칭 중...' : 'CCM 음원 검색 중...'}</div>`;
     try {
       const results = isStandalone()
         ? await localEngine.searchOnlineCCM(q)
@@ -1021,12 +1016,22 @@
         box.innerHTML = `<div class="mini-hint" style="padding:8px 2px;">검색 결과가 없습니다. 찬양 제목이나 찬양팀 이름을 입력해 보세요.</div>`;
         return;
       }
+      if (results[0] && results[0].resolvedNote) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'mini-hint';
+        noteEl.style.cssText = 'padding:4px 4px 8px; color:#7dd3fc;';
+        noteEl.textContent = `✓ ${results[0].resolvedNote}`;
+        box.appendChild(noteEl);
+      }
 
       results.forEach((item) => {
         const row = document.createElement('div');
         row.className = 'ccm-item-row';
+        const thumbHtml = item.thumbnailURL
+          ? `<img class="ccm-thumb" src="${escapeHtml(item.thumbnailURL)}" alt="" loading="lazy" />`
+          : `<div class="ccm-icon-box">🎵</div>`;
         row.innerHTML = `
-          <img class="ccm-thumb" src="${escapeHtml(item.thumbnailURL)}" alt="" loading="lazy" />
+          ${thumbHtml}
           <div class="ccm-row-info">
             <div class="ccm-row-title">${escapeHtml(item.title)}</div>
             <div class="ccm-row-sub">${escapeHtml(item.channel)} · ${formatSec(item.duration)}</div>
@@ -1836,6 +1841,10 @@
 
     // Save YouTube OAuth keys & Launch Google OAuth
     $('saveYtCredsBtn').addEventListener('click', async () => {
+      if (isStandalone()) {
+        showToast('웹 단독 모드에서는 아래 [Access Token 직접 입력] 또는 영상 저장 후 유튜브 앱 공유를 이용해 주세요.');
+        return;
+      }
       try {
         const updated = await apiJSON('/api/social/youtube/configure', {
           method: 'POST',
@@ -1851,6 +1860,10 @@
     });
 
     $('startYtOAuthBtn').addEventListener('click', async () => {
+      if (isStandalone()) {
+        showToast('웹 단독 모드에서는 아래 [Access Token 직접 입력] 또는 완성 영상 공유로 업로드할 수 있습니다.');
+        return;
+      }
       try {
         if ($('ytClientIdInput').value.trim()) {
           await apiJSON('/api/social/youtube/configure', {
@@ -1895,6 +1908,10 @@
 
     // Save Instagram Meta OAuth keys & Launch Meta OAuth
     $('saveIgCredsBtn').addEventListener('click', async () => {
+      if (isStandalone()) {
+        showToast('웹 단독 모드에서는 아래 [Access Token 직접 입력] 또는 완성 영상 공유로 릴스 업로드가 가능합니다.');
+        return;
+      }
       try {
         const updated = await apiJSON('/api/social/instagram/configure', {
           method: 'POST',
@@ -1910,6 +1927,10 @@
     });
 
     $('startIgOAuthBtn').addEventListener('click', async () => {
+      if (isStandalone()) {
+        showToast('웹 단독 모드에서는 아래 [Access Token 직접 입력] 또는 완성 영상 공유를 이용해 주세요.');
+        return;
+      }
       try {
         if ($('igAppIdInput').value.trim()) {
           await apiJSON('/api/social/instagram/configure', {

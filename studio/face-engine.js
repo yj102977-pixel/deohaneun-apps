@@ -39,8 +39,14 @@
   };
 
   let modelsReady = false;
+  let loadedMode = ''; // 'fast' | 'accurate'
   let modelsLoadingPromise = null;
   let activeModelSource = '';
+
+  function isMobileDevice() {
+    if (typeof navigator === 'undefined') return false;
+    return /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '') || (typeof window !== 'undefined' && window.innerWidth <= 820);
+  }
 
   function loadScriptOnce(src) {
     return new Promise((resolve, reject) => {
@@ -60,16 +66,19 @@
     });
   }
 
-  async function ensureFaceApiLoaded(onStatus) {
-    if (modelsReady && root.faceapi) return { ready: true, source: activeModelSource };
-    if (modelsLoadingPromise) return modelsLoadingPromise;
+  async function ensureFaceApiLoaded(onStatus, requestedMode) {
+    const mode = requestedMode || (isMobileDevice() ? 'fast' : 'accurate');
+    if (modelsReady && root.faceapi && (loadedMode === mode || (loadedMode === 'accurate' && mode === 'fast'))) {
+      return { ready: true, source: activeModelSource, mode: loadedMode };
+    }
+    if (modelsLoadingPromise && loadedMode === mode) return modelsLoadingPromise;
 
     modelsLoadingPromise = (async () => {
       if (!root.faceapi) {
         let loaded = false;
         for (const src of SCRIPT_MIRRORS) {
           try {
-            if (onStatus) onStatus('얼굴 AI 엔진 다운로드 중...', 0.12);
+            if (onStatus) onStatus('얼굴 AI 엔진 다운로드 중...', 0.15);
             await loadScriptOnce(src);
             if (root.faceapi) {
               loaded = true;
@@ -88,16 +97,26 @@
       let lastErr = null;
       for (const mirror of MODEL_MIRRORS) {
         try {
-          if (onStatus) onStatus('얼굴 검출 모델(SSD) 로딩 중...', 0.3);
-          await fa.nets.ssdMobilenetv1.loadFromUri(mirror);
-          if (onStatus) onStatus('68포인트 얼굴 정렬 모델 로딩 중...', 0.55);
-          await fa.nets.faceLandmark68Net.loadFromUri(mirror);
-          if (onStatus) onStatus('128차원 인물 인식 모델 로딩 중...', 0.8);
-          await fa.nets.faceRecognitionNet.loadFromUri(mirror);
+          if (mode === 'fast') {
+            if (onStatus) onStatus('고속 얼굴 AI 모델 병렬 로드 중 (약 6MB, 1회 캐시)...', 0.45);
+            await Promise.all([
+              fa.nets.tinyFaceDetector.loadFromUri(mirror),
+              fa.nets.faceLandmark68TinyNet.loadFromUri(mirror),
+              fa.nets.faceRecognitionNet.loadFromUri(mirror)
+            ]);
+          } else {
+            if (onStatus) onStatus('초정밀 얼굴 AI 모델 병렬 로드 중 (약 12MB, 1회 캐시)...', 0.45);
+            await Promise.all([
+              fa.nets.ssdMobilenetv1.loadFromUri(mirror),
+              fa.nets.faceLandmark68Net.loadFromUri(mirror),
+              fa.nets.faceRecognitionNet.loadFromUri(mirror)
+            ]);
+          }
           modelsReady = true;
+          loadedMode = mode;
           activeModelSource = mirror;
-          if (onStatus) onStatus('AI 얼굴 인식 모델 준비 완료', 1.0);
-          return { ready: true, source: mirror };
+          if (onStatus) onStatus(mode === 'fast' ? '⚡ 고속 AI 준비 완료' : '🎯 정밀 AI 준비 완료', 1.0);
+          return { ready: true, source: mirror, mode };
         } catch (err) {
           lastErr = err;
         }
@@ -554,10 +573,13 @@
     let extractedFaces = [];
     if (modelsReady && root.faceapi) {
       const fa = root.faceapi;
-      const options = new fa.SsdMobilenetv1Options({ minConfidence: 0.40, maxResults: 10 });
+      const useTiny = loadedMode === 'fast';
+      const options = useTiny
+        ? new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.40 })
+        : new fa.SsdMobilenetv1Options({ minConfidence: 0.40, maxResults: 10 });
       const detections = await fa
         .detectAllFaces(canvas, options)
-        .withFaceLandmarks()
+        .withFaceLandmarks(useTiny)
         .withFaceDescriptors();
 
       // Sort largest face first
@@ -589,13 +611,16 @@
         let descriptor = Array.from(det.descriptor);
 
         // Adaptive Lighting-Normalized 2nd View Fusion when strongly backlit/dark/warm
-        if (patchMetrics.lightingSeverity >= 0.34 && idx < 4) {
+        if (patchMetrics.lightingSeverity >= 0.36 && idx < (useTiny ? 2 : 4)) {
           try {
             const eqCanvas = makeEqualizedFaceCanvas(canvas, box);
             if (eqCanvas) {
+              const eqOpts = useTiny
+                ? new fa.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
+                : new fa.SsdMobilenetv1Options({ minConfidence: 0.36 });
               const eqDet = await fa
-                .detectSingleFace(eqCanvas, new fa.SsdMobilenetv1Options({ minConfidence: 0.36 }))
-                .withFaceLandmarks()
+                .detectSingleFace(eqCanvas, eqOpts)
+                .withFaceLandmarks(useTiny)
                 .withFaceDescriptor();
               if (eqDet && eqDet.descriptor && eqDet.descriptor.length === 128) {
                 // Weighted mean in raw dlib 128D metric space (preserves native Euclidean calibration)
@@ -1153,6 +1178,8 @@
 
   root.LuminaFaceEngine = {
     SENSITIVITY_CONFIG,
+    isMobileDevice,
+    getLoadedMode: () => loadedMode,
     ensureFaceApiLoaded,
     isReady: () => modelsReady,
     parseExifDateFromBuffer,
