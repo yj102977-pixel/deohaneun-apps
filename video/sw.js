@@ -1,4 +1,4 @@
-const CACHE_NAME = 'luminacut-mobile-v5';
+const CACHE_NAME = 'luminacut-mobile-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
 
-  if (event.request.url.includes('mp4-muxer')) {
+  if (event.request.url.includes('mediabunny')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(event.request);

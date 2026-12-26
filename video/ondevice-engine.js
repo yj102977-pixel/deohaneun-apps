@@ -1555,22 +1555,19 @@
       let blobUrl = item.previewURL || item.url;
       let waveform = null;
 
-      // Optional fast CORS fetch (2.2s timeout) for true waveform; falls back immediately to native <audio> playback
+      // Fetch via direct or whitelisted Cloudflare CORS audio proxy so Safari ALWAYS decodes real CCM audio & waveform!
       try {
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), 2200);
-        const resp = await fetch(blobUrl, { signal: ctrl.signal });
-        clearTimeout(tid);
-        if (resp.ok) {
-          const blob = await resp.blob();
-          blobUrl = URL.createObjectURL(blob);
-          const ctx = this.ensureAudioContext();
-          audioBuffer = await ctx.decodeAudioData(await blob.arrayBuffer());
-          waveform = this.extractWaveformFromAudioBuffer(audioBuffer, 120);
-          this.bgmBuffers.set(id, { audioBuffer, blobUrl });
-        }
+        const arr = window.LuminaProMP4
+          ? await window.LuminaProMP4.fetchAudioWithCorsFallback(blobUrl, 7000)
+          : await (await fetch(blobUrl)).arrayBuffer();
+        const blob = new Blob([arr], { type: 'audio/mp4' });
+        blobUrl = URL.createObjectURL(blob);
+        const ctx = this.ensureAudioContext();
+        audioBuffer = await ctx.decodeAudioData(arr.slice(0));
+        waveform = this.extractWaveformFromAudioBuffer(audioBuffer, 120);
+        this.bgmBuffers.set(id, { audioBuffer, blobUrl, remoteUrl: item.previewURL || item.url });
       } catch {
-        // Native <audio> element plays previewURL cleanly with zero CORS error!
+        // Native <audio> element still plays previewURL cleanly!
       }
 
       if (!waveform) {
@@ -1578,7 +1575,7 @@
           const u = i / 119;
           return Number(Math.min(1, Math.max(0.18, 0.35 + 0.52 * Math.sin(u * Math.PI) + 0.08 * Math.sin(i * 0.7))).toFixed(3));
         });
-        this.bgmBuffers.set(id, { audioBuffer: null, blobUrl });
+        this.bgmBuffers.set(id, { audioBuffer: null, blobUrl, remoteUrl: item.previewURL || item.url });
       }
 
       const duration = audioBuffer ? audioBuffer.duration : 30.0;
@@ -2097,9 +2094,20 @@
       const totalSamples = Math.max(sr, Math.ceil((totalDur + 0.15) * sr));
       const offCtx = new OffCtx(2, totalSamples, sr);
 
-      // 1. CCM BGM slice with smooth fade-in & fade-out
+      // 1. CCM BGM slice with smooth fade-in & fade-out (auto-hydrates remote CCM via CORS proxy if needed!)
       if (this.activeBGM && this.settings.bgmVolume > 0.01) {
-        const bgmEntry = this.bgmBuffers.get(this.activeBGM.id);
+        let bgmEntry = this.bgmBuffers.get(this.activeBGM.id);
+        if ((!bgmEntry || !bgmEntry.audioBuffer) && window.LuminaProMP4) {
+          const remoteUrl = (bgmEntry && bgmEntry.remoteUrl) || this.activeBGM.previewURL;
+          if (remoteUrl && /^https:\/\//i.test(remoteUrl)) {
+            try {
+              const arr = await window.LuminaProMP4.fetchAudioWithCorsFallback(remoteUrl, 8000);
+              const decoded = await offCtx.decodeAudioData(arr.slice(0));
+              bgmEntry = { ...(bgmEntry || {}), audioBuffer: decoded };
+              this.bgmBuffers.set(this.activeBGM.id, bgmEntry);
+            } catch (_) {}
+          }
+        }
         if (bgmEntry && bgmEntry.audioBuffer) {
           const buf = bgmEntry.audioBuffer;
           const sStart = Math.max(0, Math.min(buf.duration - 1, this.activeBGM.selectedStart));
@@ -2215,7 +2223,9 @@
 
         if (canProMP4) {
           const fps = 30;
+          if (onProgress) onProgress(0.27, '프로영사 호환 H.264/AAC 인코더 준비 중...');
           const session = await proEnc.createProMP4Session({
+            canvas,
             width: outW,
             height: outH,
             fps,

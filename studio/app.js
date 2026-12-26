@@ -1265,18 +1265,14 @@
         state.config.bgmPreset = 'ccmSearch';
         state.customAudioBuffer = null;
 
-        // Optional fast CORS fetch for full WebAudio mixing; smoothly falls back to <audio> preview if Safari blocks CDN CORS
+        // Fetch via direct or whitelisted Cloudflare CORS audio proxy so Safari decodes the REAL CCM song into AudioBuffer!
         try {
-          const ctrl = new AbortController();
-          const tid = setTimeout(() => ctrl.abort(), 2200);
-          const resp = await fetch(tr.previewUrl, { signal: ctrl.signal });
-          clearTimeout(tid);
-          if (resp.ok) {
-            const arr = await resp.arrayBuffer();
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            state.customAudioBuffer = await ctx.decodeAudioData(arr);
-            ctx.close().catch(() => {});
-          }
+          const arr = window.LuminaProMP4
+            ? await window.LuminaProMP4.fetchAudioWithCorsFallback(tr.previewUrl, 7000)
+            : await (await fetch(tr.previewUrl)).arrayBuffer();
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          state.customAudioBuffer = await ctx.decodeAudioData(arr.slice(0));
+          ctx.close().catch(() => {});
         } catch (_) {}
 
         showToast(`✓ "${tr.trackName}" 적용 완료! 미리듣기로 확인해 보세요`);
@@ -1508,9 +1504,21 @@
         const fps = 30;
         const totalFrames = Math.max(1, Math.ceil(tl.totalDuration * fps));
         const hasAudio = state.config.bgmPreset !== 'none';
-        $('renderProgressText').textContent = `프로영사 호환 표준 MP4 인코딩 준비 중 (${canvas.width}×${canvas.height})...`;
+        $('renderProgressText').textContent = `프로영사 호환 H.264/AAC MP4 인코더 준비 중 (${canvas.width}×${canvas.height})...`;
+
+        // If user selected a searched CCM track whose AudioBuffer wasn't decoded yet, fetch via CORS proxy now!
+        if (hasAudio && state.config.bgmPreset === 'ccmSearch' && !state.customAudioBuffer && state.config.selectedCcmTrack && state.config.selectedCcmTrack.previewUrl) {
+          try {
+            $('renderProgressText').textContent = `선택한 CCM("${state.config.selectedCcmTrack.trackName}") 음원 불러오는 중...`;
+            const arr = await proEnc.fetchAudioWithCorsFallback(state.config.selectedCcmTrack.previewUrl, 8000);
+            const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+            state.customAudioBuffer = await tmpCtx.decodeAudioData(arr.slice(0));
+            tmpCtx.close().catch(() => {});
+          } catch (_) {}
+        }
 
         const session = await proEnc.createProMP4Session({
+          canvas,
           width: canvas.width,
           height: canvas.height,
           fps,
@@ -1518,7 +1526,7 @@
           hasAudio,
           sampleRate: 44100
         });
-        codecSummary = `표준 H.264/AAC MP4 · 프로영사 호환`;
+        codecSummary = `${session.codecLabel} · 프로영사 호환`;
 
         try {
           // 1. Render & encode 44.1kHz stereo AAC audio offline (fast, sample-accurate)

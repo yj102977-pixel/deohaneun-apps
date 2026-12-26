@@ -1,4 +1,4 @@
-const CACHE_NAME = 'luminacut-studio-v3';
+const CACHE_NAME = 'luminacut-studio-v4';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -31,8 +31,8 @@ self.addEventListener('fetch', (event) => {
   const url = event.request.url;
   if (event.request.method !== 'GET') return;
 
-  // Cache face-api model weights & mp4-muxer aggressively so subsequent launches are instant
-  if (url.includes('@vladmandic/face-api') || url.includes('mp4-muxer')) {
+  // Cache face-api model weights & mediabunny/aac-encoder aggressively so subsequent launches are instant
+  if (url.includes('@vladmandic/face-api') || url.includes('mediabunny')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(event.request);
