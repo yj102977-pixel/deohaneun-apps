@@ -49,6 +49,13 @@
       bgmPreset: 'lofiGlass',
       bgmVolume: 0.55,
       bgmStartSec: 0,
+      bgmFadeIn: 1.2,
+      bgmFadeOut: 1.6,
+      fxStyle: 'none',
+      fxIntensity: 0.55,
+      exposure: 0,
+      saturation: 1.0,
+      captionPos: 'bottom',
       selectedCcmTrack: null
     },
     customAudioBuffer: null,
@@ -2086,6 +2093,8 @@
     $('btnRenderVideo').addEventListener('click', renderAndExportVideo);
     $('btnShareVideo').addEventListener('click', shareExportedVideo);
     $('btnExportClaudeJson').addEventListener('click', exportClaudeEditPlanJson);
+    if ($('btnOpenDirectEdit')) $('btnOpenDirectEdit').addEventListener('click', openStudioDirectEditor);
+    if ($('btnOpenDirectEditExport')) $('btnOpenDirectEditExport').addEventListener('click', openStudioDirectEditor);
 
     // Lightbox modal
     $('btnCloseLightbox').addEventListener('click', closeLightbox);
@@ -2141,6 +2150,182 @@
       const prof = getProfile(state.faceModalPersonId);
       closeFaceModal();
       if (prof && prof.representativeMediaId) openLightbox(prof.representativeMediaId);
+    });
+  }
+
+  // MARK: - Direct Timeline & Viewer Editor (Mini NLE after AI Edit)
+
+  async function openStudioDirectEditor() {
+    if (!window.LuminaTimelineEditor) return;
+    const aCuts = getACuts();
+    if (aCuts.length === 0) {
+      showToast('A컷이 1장 이상 필요합니다');
+      return;
+    }
+
+    stopPreviewPlayback();
+    await preloadMediaElements(aCuts);
+
+    let nleAudioCtx = null;
+    let nleBgmHandle = null;
+    let nleRemoteAudio = null;
+
+    const stopNleAudio = () => {
+      if (nleBgmHandle) { try { nleBgmHandle.stop(); } catch (_) {} nleBgmHandle = null; }
+      if (nleAudioCtx) { nleAudioCtx.close().catch(() => {}); nleAudioCtx = null; }
+      if (nleRemoteAudio) { try { nleRemoteAudio.pause(); } catch (_) {} nleRemoteAudio = null; }
+    };
+
+    const pauseCachedVideos = () => {
+      for (const el of Object.values(state.mediaCache)) {
+        if (el && el.tagName === 'VIDEO' && !el.paused) {
+          try { el.pause(); } catch (_) {}
+        }
+      }
+    };
+
+    const getTL = () => R.buildTimeline(getACuts(), state.config, state.teams, state.profiles);
+
+    window.LuminaTimelineEditor.open({
+      title: '✂️ LuminaCut 인물편집 · 직접 수정 타임라인',
+      getCanvasSize: () => {
+        const asp = R.ASPECT_PRESETS[state.config.aspectRatio] || R.ASPECT_PRESETS.portrait9x16;
+        return { w: asp.w, h: asp.h };
+      },
+      getTotalDuration: () => getTL().totalDuration,
+      getClips: () => {
+        const tl = getTL();
+        return tl.segments.map((seg) => ({
+          id: seg.item.id,
+          label: seg.item.fileName || '사진/영상',
+          thumbUrl: seg.item.thumbUrl || '',
+          effectiveDuration: seg.duration,
+          timelineStart: seg.start,
+          canTrimRange: false,
+          customCaption: seg.item.customCaption || '',
+          captionPos: seg.item.captionPos || state.config.captionPos || 'bottom'
+        }));
+      },
+      getSettings: () => {
+        const bgmObj = R.BGM_PRESETS.find((b) => b.id === state.config.bgmPreset);
+        const bgmTitle =
+          state.config.bgmPreset === 'ccmSearch' && state.config.selectedCcmTrack
+            ? state.config.selectedCcmTrack.trackName
+            : state.config.bgmPreset === 'customFile' && state.customAudioName
+              ? state.customAudioName
+              : (bgmObj && bgmObj.label) || 'BGM';
+        return {
+          fxStyle: state.config.fxStyle || 'none',
+          fxIntensity: state.config.fxIntensity != null ? state.config.fxIntensity : 0.55,
+          transitionDuration: state.config.transitionDuration != null ? state.config.transitionDuration : 0.55,
+          exposure: state.config.exposure != null ? state.config.exposure : 0,
+          saturation: state.config.saturation != null ? state.config.saturation : 1.0,
+          bgmVolume: state.config.bgmVolume != null ? state.config.bgmVolume : 0.55,
+          originalAudioVolume: 0,
+          supportsOriginalAudio: false,
+          bgmFadeIn: state.config.bgmFadeIn != null ? state.config.bgmFadeIn : 1.2,
+          bgmFadeOut: state.config.bgmFadeOut != null ? state.config.bgmFadeOut : 1.6,
+          bgmStart: state.config.bgmStartSec || 0,
+          bgmDuration: state.customAudioBuffer ? state.customAudioBuffer.duration : 0,
+          bgmTitle,
+          bgmAudioSrc: '',
+          captionPos: state.config.captionPos || 'bottom'
+        };
+      },
+      renderFrame: (ctx, timeSec, isPlayingNow) => {
+        const tl = getTL();
+        for (const seg of tl.segments) {
+          if (seg.item.kind === 'video') {
+            const v = state.mediaCache[seg.item.id];
+            if (!v) continue;
+            if (timeSec >= seg.start && timeSec <= seg.end) {
+              const targetT = Math.max(0, Math.min((v.duration || 3) - 0.05, timeSec - seg.start));
+              if (isPlayingNow) {
+                if (v.paused) v.play().catch(() => {});
+              } else {
+                if (!v.paused) try { v.pause(); } catch (_) {}
+                if (v.readyState >= 1 && Math.abs((v.currentTime || 0) - targetT) > 0.08) {
+                  try { v.currentTime = targetT; } catch (_) {}
+                }
+              }
+            } else if (!v.paused) {
+              try { v.pause(); } catch (_) {}
+            }
+          }
+        }
+        R.renderFrameAtTime(ctx, timeSec, tl, state.config, state.colorCorrections, state.mediaCache);
+      },
+      onPauseVideos: pauseCachedVideos,
+      onStartAudio: (fromSec, totalDur) => {
+        stopNleAudio();
+        if (state.config.bgmPreset === 'none' || (state.config.bgmVolume ?? 0.55) <= 0.01) return;
+        if (state.config.bgmPreset === 'ccmSearch' && !state.customAudioBuffer && state.config.selectedCcmTrack && state.config.selectedCcmTrack.previewUrl) {
+          nleRemoteAudio = new Audio(state.config.selectedCcmTrack.previewUrl);
+          nleRemoteAudio.volume = Math.max(0, Math.min(1, state.config.bgmVolume ?? 0.55));
+          nleRemoteAudio.currentTime = Math.max(0, (state.config.bgmStartSec || 0) + fromSec) % 30;
+          nleRemoteAudio.play().catch(() => {});
+          return;
+        }
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          nleAudioCtx = new AudioCtx();
+          nleAudioCtx.resume();
+          nleBgmHandle = R.createBGMPlayback(
+            nleAudioCtx,
+            nleAudioCtx.destination,
+            state.config,
+            Math.max(1, totalDur - fromSec),
+            state.customAudioBuffer
+          );
+        } catch (_) {}
+      },
+      onStopAudio: stopNleAudio,
+      updateClip: (clipId, patch) => {
+        const item = state.items.find((it) => it.id === clipId);
+        if (!item) return;
+        if (typeof patch.customDuration === 'number') item.customDuration = patch.customDuration;
+        if (typeof patch.customCaption === 'string') item.customCaption = patch.customCaption;
+        if (typeof patch.captionPos === 'string') item.captionPos = patch.captionPos;
+      },
+      moveClip: (clipId, delta) => {
+        const currentSegs = getTL().segments.map((s) => s.item);
+        const idx = currentSegs.findIndex((it) => it.id === clipId);
+        const dest = idx + delta;
+        if (idx < 0 || dest < 0 || dest >= currentSegs.length) return;
+        const moved = [...currentSegs];
+        const tmp = moved[idx];
+        moved[idx] = moved[dest];
+        moved[dest] = tmp;
+        const movedIds = new Set(moved.map((it) => it.id));
+        const others = state.items.filter((it) => !movedIds.has(it.id));
+        state.items = [...moved, ...others];
+        state.config.timelineOrder = 'manual';
+      },
+      removeClip: (clipId) => {
+        const item = state.items.find((it) => it.id === clipId);
+        if (!item) return;
+        item.isSelectedAsACut = false;
+        recomputeColorHarmony();
+        updateDock();
+      },
+      updateSettings: (patch) => {
+        if (typeof patch.bgmStart === 'number') state.config.bgmStartSec = patch.bgmStart;
+        const copy = { ...patch };
+        delete copy.bgmStart;
+        Object.assign(state.config, copy);
+        if (nleRemoteAudio && typeof patch.bgmVolume === 'number') {
+          nleRemoteAudio.volume = Math.max(0, Math.min(1, patch.bgmVolume));
+        }
+      },
+      onClose: () => {
+        stopNleAudio();
+        pauseCachedVideos();
+        renderStep4();
+        showToast('✓ 타임라인 세부 수정이 적용되었습니다! 영상 제작하기를 눌러 저장하세요');
+      },
+      onExportNow: () => {
+        renderAndExportVideo();
+      }
     });
   }
 

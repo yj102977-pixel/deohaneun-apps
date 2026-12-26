@@ -13,6 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./timeline-editor.css" />
 </head>
 <body>
   <!-- Ambient Liquid Glass Sanctuary Aurora Background -->
@@ -194,9 +195,14 @@
 
           <div class="stage-bottom-bar">
             <div class="clip-switcher-pills" id="stageClipPills"></div>
-            <button class="glass-pill-btn subtle" id="refreshGpuFrameBtn" type="button">
-              ✦ 실제 GPU 보정 확인
-            </button>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <button class="glass-pill-btn subtle" id="refreshGpuFrameBtn" type="button">
+                ✦ GPU 보정 확인
+              </button>
+              <button class="nle-launch-btn" id="openDirectEditStageBtn" type="button">
+                ✂️ 직접 수정
+              </button>
+            </div>
           </div>
         </div>
 
@@ -467,7 +473,12 @@
           </div>
 
           <div class="export-complete-box" id="exportCompleteBox" style="display:none;">
-            <div class="complete-badge">✓ 프로 영상 완성!</div>
+            <div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div class="complete-badge">✓ 프로 영상 완성!</div>
+              <button class="nle-launch-btn" id="openDirectEditExportBtn" type="button">
+                ✂️ 직접 수정 (타임라인·이펙트·사운드)
+              </button>
+            </div>
             <video id="finalExportVideo" playsinline webkit-playsinline controls></video>
             <div class="complete-meta" id="exportCompleteMeta"></div>
             <div class="complete-actions">
@@ -766,6 +777,7 @@
   </div>
 
   <script src="./pro-mp4-encoder.js"></script>
+  <script src="./timeline-editor.js"></script>
   <script src="./ondevice-engine.js"></script>
   <script src="./app.js"></script>
 </body>

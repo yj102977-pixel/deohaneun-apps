@@ -1,8 +1,10 @@
-const CACHE_NAME = 'luminacut-mobile-v6';
+const CACHE_NAME = 'luminacut-mobile-v7';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './timeline-editor.css',
+  './timeline-editor.js',
   './pro-mp4-encoder.js',
   './ondevice-engine.js',
   './app.js',

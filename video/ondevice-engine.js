@@ -29,7 +29,10 @@
     originalAudioVolume: 0.28,
     bgmVolume: 0.82,
     bgmFadeIn: 1.2,
-    bgmFadeOut: 1.8
+    bgmFadeOut: 1.8,
+    fxStyle: 'none',
+    fxIntensity: 0.55,
+    captionPos: 'bottom'
   };
 
   const MOOD_META = {
@@ -638,6 +641,8 @@
         trimStart: 0,
         trimEnd: meta.duration,
         sortOrder: this.clips.length,
+        customCaption: '',
+        captionPos: 'bottom',
         qualityCurve: [],
         shakeCurve: []
       };
@@ -1279,8 +1284,26 @@
       if (typeof patch.isACut === 'boolean') c.isACut = patch.isACut;
       if (typeof patch.trimStart === 'number') c.trimStart = Math.max(0, Math.min(c.duration - 0.5, patch.trimStart));
       if (typeof patch.trimEnd === 'number') c.trimEnd = Math.max(c.trimStart + 0.5, Math.min(c.duration, patch.trimEnd));
+      if (typeof patch.customCaption === 'string') c.customCaption = patch.customCaption;
+      if (typeof patch.captionPos === 'string') c.captionPos = patch.captionPos;
       this.recomputeMoodSummary();
       return c;
+    }
+
+    moveClipOrder(clipId, delta) {
+      const aCuts = this.clips
+        .filter((c) => c.isACut)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = aCuts.findIndex((c) => c.id === clipId);
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= aCuts.length) return this.snapshot();
+      const tmp = aCuts[idx].sortOrder;
+      aCuts[idx].sortOrder = aCuts[target].sortOrder;
+      aCuts[target].sortOrder = tmp;
+      const sorted = [...this.clips].sort((a, b) => a.sortOrder - b.sortOrder);
+      sorted.forEach((c, i) => { c.sortOrder = i; });
+      this.recomputeMoodSummary();
+      return this.snapshot();
     }
 
     deleteClip(id) {
@@ -2025,7 +2048,7 @@
       return `brightness(${bright.toFixed(2)}) contrast(${contrast.toFixed(2)}) saturate(${sat.toFixed(2)}) sepia(${sepia.toFixed(2)}) hue-rotate(${hue.toFixed(0)}deg)`;
     }
 
-    drawGradedVideoFrame(ctx, video, outW, outH, settings, stabOffset, overscan) {
+    drawGradedVideoFrame(ctx, video, outW, outH, settings, stabOffset, overscan, clipMeta = null, timeSec = 0) {
       const vw = video.videoWidth || outW;
       const vh = video.videoHeight || outH;
       const fillScale = Math.max(outW / vw, outH / vh) * overscan;
@@ -2084,6 +2107,21 @@
         grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.75, settings.vignette * 0.85).toFixed(2)})`);
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, outW, outH);
+      }
+
+      if (typeof window !== 'undefined' && window.LuminaTimelineEditor && window.LuminaTimelineEditor.drawVisualFXAndCaption) {
+        const cap = clipMeta && clipMeta.customCaption ? clipMeta.customCaption : '';
+        const capPos = (clipMeta && clipMeta.captionPos) || settings.captionPos || 'bottom';
+        window.LuminaTimelineEditor.drawVisualFXAndCaption(
+          ctx,
+          outW,
+          outH,
+          settings.fxStyle || 'none',
+          settings.fxIntensity != null ? settings.fxIntensity : 0.55,
+          cap,
+          capPos,
+          timeSec || 0
+        );
       }
     }
 
@@ -2279,7 +2317,7 @@
 
                   if (expectedFrames > clipFramesEncoded) {
                     const offset = this.sampleStabilizationOffset(stab, curT);
-                    this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan);
+                    this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan, clip, elapsedTimeline + localElapsed);
 
                     if (hasCarryFrame && transDur > 0.05 && localElapsed < transDur) {
                       const p = Math.max(0, Math.min(1, localElapsed / transDur));
@@ -2479,7 +2517,7 @@
               const localElapsed = Math.max((performance.now() - clipStartWall) / 1000, curT - clip.trimStart);
               const offset = this.sampleStabilizationOffset(stab, curT);
 
-              this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan);
+              this.drawGradedVideoFrame(ctx, video, outW, outH, this.settings, offset, stab.overscan, clip, elapsedTimeline + localElapsed);
 
               if (hasCarryFrame && transDur > 0.05 && localElapsed < transDur) {
                 const p = Math.max(0, Math.min(1, localElapsed / transDur));

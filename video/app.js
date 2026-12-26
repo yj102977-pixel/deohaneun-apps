@@ -1522,7 +1522,277 @@
     $('bgmPlayPauseBtn').addEventListener('click', () => playBgmWindowFromStart(false));
     $('startExportBtn').addEventListener('click', startProExport);
     $('shareSaveVideoBtn').addEventListener('click', handleShareOrSaveVideo);
+    if ($('openDirectEditStageBtn')) $('openDirectEditStageBtn').addEventListener('click', openMobileDirectEditor);
+    if ($('openDirectEditExportBtn')) $('openDirectEditExportBtn').addEventListener('click', openMobileDirectEditor);
     bindPublishEvents();
+  }
+
+  // ========================================================================
+  // DIRECT TIMELINE & VIEWER EDITOR (Mini NLE for fine-tuning after Pro Edit)
+  // ========================================================================
+
+  function openMobileDirectEditor() {
+    if (!window.LuminaTimelineEditor) return;
+    if (!state || !state.clips.some((c) => c.isACut)) {
+      showToast('먼저 영상을 불러오고 A컷을 선택해 주세요.');
+      return;
+    }
+
+    // Pause background preview elements cleanly
+    const stVid = $('stagePreviewVideo');
+    if (stVid && !stVid.paused) stVid.pause();
+    const bgmAud = $('bgmPreviewAudio');
+    if (bgmAud && !bgmAud.paused) bgmAud.pause();
+
+    // DOM-mounted micro compositor host so iOS Safari decodes real <video> frames
+    const nleHost = document.createElement('div');
+    nleHost.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+    document.body.appendChild(nleHost);
+
+    const videoCache = new Map();
+    const thumbCache = new Map();
+
+    const getOrderedACuts = () => {
+      const list = (state.clips || [])
+        .filter((c) => c.isACut)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      let cursor = 0;
+      return list.map((c) => {
+        const dur = Math.max(0.5, (c.trimEnd || c.duration || 3) - (c.trimStart || 0));
+        const obj = {
+          raw: c,
+          id: c.id,
+          label: c.filename || '클립',
+          thumbUrl: getClipThumbSrc(c),
+          effectiveDuration: dur,
+          timelineStart: cursor,
+          canTrimRange: true,
+          trimStart: Number(c.trimStart || 0),
+          trimEnd: Number(c.trimEnd || c.duration || 3),
+          maxDuration: Number(c.duration || 4),
+          customCaption: c.customCaption || '',
+          captionPos: c.captionPos || (state.settings && state.settings.captionPos) || 'bottom'
+        };
+        cursor += dur;
+        return obj;
+      });
+    };
+
+    const ensureVideo = (clipObj) => {
+      let v = videoCache.get(clipObj.id);
+      if (v) return v;
+      v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
+      v.preload = 'auto';
+      v.src = getClipVideoSrc(clipObj.raw);
+      const triggerRedraw = () => {
+        if (window.LuminaTimelineEditor && window.LuminaTimelineEditor.redraw) {
+          window.LuminaTimelineEditor.redraw();
+        }
+      };
+      v.addEventListener('loadeddata', triggerRedraw);
+      v.addEventListener('seeked', triggerRedraw);
+      nleHost.appendChild(v);
+      videoCache.set(clipObj.id, v);
+      return v;
+    };
+
+    const ensureThumbImg = (clipObj) => {
+      if (thumbCache.has(clipObj.id)) return thumbCache.get(clipObj.id);
+      const img = new Image();
+      img.src = clipObj.thumbUrl || '';
+      img.onload = () => {
+        if (window.LuminaTimelineEditor && window.LuminaTimelineEditor.redraw) {
+          window.LuminaTimelineEditor.redraw();
+        }
+      };
+      thumbCache.set(clipObj.id, img);
+      return img;
+    };
+
+    const initialClips = getOrderedACuts();
+    if (initialClips[0]) {
+      ensureVideo(initialClips[0]);
+      ensureThumbImg(initialClips[0]);
+    }
+
+    const pauseAllVideos = () => {
+      for (const v of videoCache.values()) {
+        if (!v.paused) {
+          try { v.pause(); } catch (_) {}
+        }
+      }
+    };
+
+    window.LuminaTimelineEditor.open({
+      title: '✂️ LuminaCut 직접 수정 · 타임라인 에디터',
+      getCanvasSize: () => (state.settings.aspectRatio === '9:16' ? { w: 540, h: 960 } : { w: 960, h: 540 }),
+      getTotalDuration: () => {
+        const list = getOrderedACuts();
+        return list.reduce((a, c) => a + c.effectiveDuration, 0);
+      },
+      getClips: () => getOrderedACuts(),
+      getSettings: () => {
+        const s = state.settings;
+        const bgm = state.activeBGM;
+        return {
+          fxStyle: s.fxStyle || 'none',
+          fxIntensity: s.fxIntensity != null ? s.fxIntensity : 0.55,
+          transitionDuration: s.transitionDuration != null ? s.transitionDuration : 0.45,
+          exposure: s.exposure != null ? s.exposure : 0.08,
+          saturation: s.saturation != null ? s.saturation : 1.08,
+          bgmVolume: s.bgmVolume != null ? s.bgmVolume : 0.82,
+          originalAudioVolume: s.originalAudioVolume != null ? s.originalAudioVolume : 0.28,
+          supportsOriginalAudio: true,
+          bgmFadeIn: s.bgmFadeIn != null ? s.bgmFadeIn : 1.2,
+          bgmFadeOut: s.bgmFadeOut != null ? s.bgmFadeOut : 1.8,
+          bgmStart: bgm ? bgm.selectedStart : 0,
+          bgmDuration: bgm ? bgm.duration : 0,
+          bgmTitle: bgm ? bgm.title : '원본 현장음',
+          bgmAudioSrc: bgm ? getAudioSrc(bgm) : '',
+          captionPos: s.captionPos || 'bottom'
+        };
+      },
+      renderFrame: (ctx, timeSec, isPlayingNow) => {
+        const W = ctx.canvas.width;
+        const H = ctx.canvas.height;
+        const list = getOrderedACuts();
+        if (!list.length) {
+          ctx.fillStyle = '#050811';
+          ctx.fillRect(0, 0, W, H);
+          return;
+        }
+        let active = list[list.length - 1];
+        for (const c of list) {
+          if (timeSec >= c.timelineStart && timeSec <= c.timelineStart + c.effectiveDuration) {
+            active = c;
+            break;
+          }
+        }
+        const localT = Math.max(0, timeSec - active.timelineStart);
+        const targetT = Math.min(Math.max(0, active.trimEnd - 0.02), active.trimStart + localT);
+
+        for (const [id, vid] of videoCache.entries()) {
+          if (id !== active.id && !vid.paused) {
+            try { vid.pause(); } catch (_) {}
+          }
+        }
+
+        const v = ensureVideo(active);
+        const origVol = Math.max(0, Math.min(1, Number(state.settings.originalAudioVolume ?? 0.25)));
+        if (isPlayingNow) {
+          v.muted = origVol <= 0.02;
+          v.volume = origVol;
+          if (v.readyState >= 1 && Math.abs((v.currentTime || 0) - targetT) > 0.34) {
+            try { v.currentTime = targetT; } catch (_) {}
+          }
+          if (v.paused) v.play().catch(() => {});
+        } else {
+          if (!v.paused) { try { v.pause(); } catch (_) {} }
+          if (v.readyState >= 1 && Math.abs((v.currentTime || 0) - targetT) > 0.06) {
+            try { v.currentTime = targetT; } catch (_) {}
+          }
+        }
+
+        if (v.readyState >= 2) {
+          localEngine.drawGradedVideoFrame(ctx, v, W, H, state.settings, { x: 0, y: 0 }, 1.0, active.raw, timeSec);
+        } else {
+          ctx.fillStyle = '#050811';
+          ctx.fillRect(0, 0, W, H);
+          const thumb = ensureThumbImg(active);
+          if (thumb && thumb.complete && thumb.naturalWidth > 0) {
+            const sc = Math.max(W / thumb.naturalWidth, H / thumb.naturalHeight);
+            const dw = thumb.naturalWidth * sc;
+            const dh = thumb.naturalHeight * sc;
+            ctx.save();
+            ctx.filter = localEngine.buildCanvasColorFilter(state.settings);
+            ctx.drawImage(thumb, (W - dw) / 2, (H - dh) / 2, dw, dh);
+            ctx.restore();
+          }
+          window.LuminaTimelineEditor.drawVisualFXAndCaption(
+            ctx, W, H, state.settings.fxStyle || 'none', state.settings.fxIntensity ?? 0.55,
+            active.customCaption, active.captionPos, timeSec
+          );
+        }
+      },
+      onPauseVideos: pauseAllVideos,
+      updateClip: (clipId, patch) => {
+        if (isStandalone()) {
+          localEngine.patchClip(clipId, patch);
+          state = localEngine.snapshot();
+        } else {
+          const target = state.clips.find((c) => c.id === clipId);
+          if (target) Object.assign(target, patch);
+          if (typeof patch.trimStart === 'number' || typeof patch.trimEnd === 'number') {
+            apiJSON(`/api/clips/${clipId}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch(() => {});
+          }
+        }
+      },
+      moveClip: (clipId, delta) => {
+        if (isStandalone()) {
+          state = localEngine.moveClipOrder(clipId, delta);
+        } else {
+          const aCuts = state.clips.filter((c) => c.isACut).sort((a, b) => a.sortOrder - b.sortOrder);
+          const idx = aCuts.findIndex((c) => c.id === clipId);
+          const dest = idx + delta;
+          if (idx >= 0 && dest >= 0 && dest < aCuts.length) {
+            const tmp = aCuts[idx].sortOrder;
+            aCuts[idx].sortOrder = aCuts[dest].sortOrder;
+            aCuts[dest].sortOrder = tmp;
+          }
+        }
+      },
+      removeClip: (clipId) => {
+        if (isStandalone()) {
+          localEngine.patchClip(clipId, { isACut: false });
+          state = localEngine.snapshot();
+        } else {
+          const target = state.clips.find((c) => c.id === clipId);
+          if (target) target.isACut = false;
+          apiJSON(`/api/clips/${clipId}`, { method: 'PATCH', body: JSON.stringify({ isACut: false }) }).catch(() => {});
+        }
+      },
+      updateSettings: (patch) => {
+        const sPatch = { ...patch };
+        if (typeof sPatch.bgmStart === 'number' && state.activeBGM) {
+          const newStart = sPatch.bgmStart;
+          const span = Math.max(4, (state.activeBGM.selectedEnd || 15) - (state.activeBGM.selectedStart || 0));
+          const newEnd = Math.min(state.activeBGM.duration || 30, newStart + span);
+          state.activeBGM.selectedStart = Number(newStart.toFixed(1));
+          state.activeBGM.selectedEnd = Number(newEnd.toFixed(1));
+          scheduleBgmWindowSave(state.activeBGM.selectedStart, state.activeBGM.selectedEnd);
+          delete sPatch.bgmStart;
+        }
+        Object.assign(state.settings, sPatch);
+        if (isStandalone()) {
+          localEngine.updateSettings(state.settings);
+          state = localEngine.snapshot();
+        } else {
+          scheduleSettingsSave();
+        }
+      },
+      onClose: () => {
+        pauseAllVideos();
+        for (const v of videoCache.values()) {
+          try {
+            v.removeAttribute('src');
+            v.load();
+          } catch (_) {}
+        }
+        videoCache.clear();
+        if (nleHost.parentNode) nleHost.parentNode.removeChild(nleHost);
+        if (isStandalone()) state = localEngine.snapshot();
+        renderAll();
+        showToast('✓ 타임라인 수정사항이 적용되었습니다! MP4 저장으로 반영하세요.');
+      },
+      onExportNow: () => {
+        switchTab('ccm');
+        startProExport();
+      }
+    });
   }
 
   // ========================================================================

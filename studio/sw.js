@@ -1,8 +1,10 @@
-const CACHE_NAME = 'luminacut-studio-v4';
+const CACHE_NAME = 'luminacut-studio-v5';
 const APP_ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './timeline-editor.css',
+  './timeline-editor.js',
   './face-engine.js',
   './renderer.js',
   './pro-mp4-encoder.js',

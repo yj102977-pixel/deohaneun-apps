@@ -78,6 +78,8 @@
       rest.forEach((it, idx) => {
         ordered.push({ item: it, chapterLabel: idx === 0 && ordered.length > 0 ? '함께한 순간들' : null, teamAccent: '#a78bfa' });
       });
+    } else if (config.timelineOrder === 'manual') {
+      ordered = [...aCuts].map((it) => ({ item: it, chapterLabel: null, teamAccent: '#38bdf8' }));
     } else {
       ordered = [...aCuts]
         .sort((a, b) => a.captureTime - b.captureTime)
@@ -99,8 +101,10 @@
     const segments = [];
     let cursor = introDur;
     ordered.forEach((entry, idx) => {
-      const effectiveDur =
-        entry.item.kind === 'video' && entry.item.duration > 0
+      const hasCustomDur = Number(entry.item.customDuration) > 0;
+      const effectiveDur = hasCustomDur
+        ? Math.max(0.8, Math.min(12.0, Number(entry.item.customDuration)))
+        : entry.item.kind === 'video' && entry.item.duration > 0
           ? Math.min(Math.max(1.5, entry.item.duration), targetTotal > 0 ? clipDur : 4.2)
           : clipDur;
       const start = idx === 0 ? cursor : cursor - Math.min(transitionDur, effectiveDur * 0.4);
@@ -170,14 +174,20 @@
       scale = 1.0;
     }
 
-    // Build CSS filter string combining Global Color Harmonizer + Color Grade Preset
+    // Build CSS filter string combining Global Color Harmonizer + Direct Editor Exposure/Saturation + Color Grade Preset
     const grade = COLOR_GRADES[config.colorGrade] || COLOR_GRADES.natural;
     const filterParts = [];
-    if (config.enableColorHarmony && colorCorrection) {
-      filterParts.push(`brightness(${colorCorrection.brightness.toFixed(3)})`);
+    const baseBright = config.enableColorHarmony && colorCorrection ? colorCorrection.brightness : 1.0;
+    const expAdj = Number(config.exposure || 0);
+    const finalBright = Math.max(0.55, Math.min(1.6, baseBright + expAdj * 0.45));
+    const baseSat = config.enableColorHarmony && colorCorrection ? colorCorrection.saturation : 1.0;
+    const satMult = Number(config.saturation == null ? 1.0 : config.saturation);
+    const finalSat = Math.max(0.3, Math.min(1.8, baseSat * satMult));
+    if (Math.abs(finalBright - 1.0) > 0.005) filterParts.push(`brightness(${finalBright.toFixed(3)})`);
+    if (config.enableColorHarmony && colorCorrection && Math.abs(colorCorrection.contrast - 1.0) > 0.005) {
       filterParts.push(`contrast(${colorCorrection.contrast.toFixed(3)})`);
-      filterParts.push(`saturate(${colorCorrection.saturation.toFixed(3)})`);
     }
+    if (Math.abs(finalSat - 1.0) > 0.005) filterParts.push(`saturate(${finalSat.toFixed(3)})`);
     if (grade.filter) filterParts.push(grade.filter);
     const activeFilter = filterParts.join(' ') || 'none';
 
@@ -271,6 +281,20 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(label, W / 2, by + bh / 2);
       ctx.restore();
+    }
+
+    // 6. Direct Timeline Editor Visual FX Overlay & Per-Clip Caption
+    if (typeof window !== 'undefined' && window.LuminaTimelineEditor && window.LuminaTimelineEditor.drawVisualFXAndCaption) {
+      window.LuminaTimelineEditor.drawVisualFXAndCaption(
+        ctx,
+        W,
+        H,
+        config.fxStyle || 'none',
+        config.fxIntensity != null ? config.fxIntensity : 0.55,
+        seg.item.customCaption || '',
+        seg.item.captionPos || config.captionPos || 'bottom',
+        localT
+      );
     }
 
     ctx.restore();
@@ -665,11 +689,13 @@
   function createBGMPlayback(audioCtx, destNode, config, totalDuration, customAudioBuffer) {
     const masterGain = audioCtx.createGain();
     const vol = Math.max(0, Math.min(1, Number(config.bgmVolume == null ? 0.55 : config.bgmVolume)));
+    const fadeInSec = Math.min(Number(config.bgmFadeIn == null ? 1.2 : config.bgmFadeIn), totalDuration * 0.3);
+    const fadeOutSec = Math.min(Number(config.bgmFadeOut == null ? 1.6 : config.bgmFadeOut), totalDuration * 0.35);
     const now = audioCtx.currentTime;
     masterGain.gain.setValueAtTime(0.001, now);
-    masterGain.gain.linearRampToValueAtTime(vol, now + Math.min(1.2, totalDuration * 0.15));
-    if (totalDuration > 2.2) {
-      masterGain.gain.setValueAtTime(vol, now + totalDuration - 1.6);
+    masterGain.gain.linearRampToValueAtTime(Math.max(0.001, vol), now + Math.max(0.03, fadeInSec));
+    if (totalDuration > fadeInSec + fadeOutSec + 0.1 && fadeOutSec > 0.05) {
+      masterGain.gain.setValueAtTime(Math.max(0.001, vol), now + totalDuration - fadeOutSec);
       masterGain.gain.linearRampToValueAtTime(0.001, now + totalDuration);
     }
     masterGain.connect(destNode);
