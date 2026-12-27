@@ -867,12 +867,68 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
 .vs-chords { color: #bae6fd; font-weight: 750; }
 .vs-warn { margin-top: 5px; font-size: 11.5px; color: #fde68a; font-weight: 700; }
 
-/* Paste Chords Box */
+/* Paste Chords & MusicXML Boxes */
 .paste-box {
   padding: 11px;
   border-radius: 14px;
   background: rgba(56, 189, 248, 0.09);
   border: 1px solid rgba(125, 211, 252, 0.3);
+}
+.mxml-box {
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.13);
+  border: 1px solid rgba(110, 231, 183, 0.44);
+}
+.ed-sec-melody {
+  margin-top: 6px;
+  font-size: 12.2px !important;
+  background: rgba(16, 185, 129, 0.08) !important;
+  border-color: rgba(110, 231, 183, 0.28) !important;
+}
+
+/* Sheet Action Strip (Melody Playback + Real Sheet Import Shortcut) */
+.sheet-quick-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.play-melody-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 231, 183, 0.58);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(5, 150, 105, 0.32));
+  color: #ecfdf5;
+  font-size: 12.5px;
+  font-weight: 850;
+  cursor: pointer;
+  font-family: inherit;
+}
+.play-melody-btn.playing {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.48), rgba(225, 29, 72, 0.45));
+  border-color: #fda4af;
+  color: #ffffff;
+}
+.ccm-attach-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(252, 211, 77, 0.42);
+  font-size: 12px;
+  color: #fef3c7;
+  line-height: 1.45;
 }
 
 /* ==================== SETTINGS TAB ==================== */

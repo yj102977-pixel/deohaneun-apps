@@ -16,6 +16,10 @@
   const M = window.LuminaMusicEngine;
   const LIB = window.LuminaSongLibrary;
   const MK = window.LuminaSheetMarkup;
+  const MXML = window.LuminaMusicXMLParser;
+
+  let playingSheetIdx = -1;
+  let playingPreview = false;
 
   // ========================================================================
   // State
@@ -191,13 +195,38 @@
   }
 
   function createStarterSampleSongs() {
-    const picks = ['hymn-305', 'ccm-markers-grace', 'ccm-son-eunhye'];
+    // Showcase 3 complete publication-grade real engraved sheets (real notes + beams + chords + Korean syllable lyrics!)
+    const picks = ['hymn-305', 'hymn-79', 'hymn-369'];
     const out = [];
     for (const pid of picks) {
       const found = LIB.BUILTIN_SONGS.find((s) => s.id === pid);
       if (found) out.push(cloneLibrarySongForConti(found));
     }
     return out;
+  }
+
+  function countNotesInSong(song) {
+    return (song.sections || []).reduce((sum, sec) =>
+      sum + (sec.bars || []).reduce((bs, b) => bs + (Array.isArray(b.notes) ? b.notes.length : 0), 0), 0
+    );
+  }
+
+  function upgradeCachedSongsWithLatestLibrary(songs) {
+    if (!Array.isArray(songs)) return;
+    songs.forEach((s) => {
+      if (!s || s.customImageDataUrl) return;
+      const lib = LIB.BUILTIN_SONGS.find((b) => b.id === s.id);
+      if (!lib || !lib.hasMelody) return;
+      const curNoteCount = countNotesInSong(s);
+      const libNoteCount = countNotesInSong(lib);
+      if (!s.hasMelody || curNoteCount < libNoteCount) {
+        s.sections = deepClone(lib.sections);
+        s.hasMelody = true;
+        s.originalKey = M.normalizeKeyId(lib.originalKey);
+        if (!s.currentKey) s.currentKey = s.originalKey;
+        s.timeSignature = lib.timeSignature || s.timeSignature;
+      }
+    });
   }
 
   // ========================================================================
@@ -216,6 +245,7 @@
         }
         if (saved.userName) state.userName = saved.userName;
         if (saved.conti && Array.isArray(saved.conti.songs)) {
+          upgradeCachedSongsWithLatestLibrary(saved.conti.songs);
           state.conti = {
             title: saved.conti.title || '주일 예배 콘티',
             worshipDate: saved.conti.worshipDate || getTodayKst(),
@@ -773,10 +803,11 @@
     const links = LIB.getExternalSheetLinks(q);
     bar.classList.remove('hidden');
     bar.innerHTML = `
-      <span>🔎 <b>"${escapeHtml(q)}"</b> 외부 악보 찾기:</span>
+      <span>🔎 <b>"${escapeHtml(q)}"</b> 외부 실제 악보 찾기:</span>
+      <a class="ext-link" href="${links.musescore}" target="_blank" rel="noopener">MuseScore (MusicXML)</a>
       <a class="ext-link" href="${links.naverImages}" target="_blank" rel="noopener">네이버 이미지 악보</a>
       <a class="ext-link" href="${links.googleImages}" target="_blank" rel="noopener">구글 악보 검색</a>
-      <button type="button" class="ext-link" style="cursor:pointer" data-action="quick-create-custom" data-title="${escapeHtml(q)}">＋ "${escapeHtml(q)}" 코드/이미지 바로 등록</button>
+      <button type="button" class="ext-link" style="cursor:pointer" data-action="quick-create-custom" data-title="${escapeHtml(q)}">＋ "${escapeHtml(q)}" MusicXML·PDF·코드 등록</button>
     `;
   }
 
@@ -819,11 +850,12 @@
 
     host.innerHTML = combined.map((s) => {
       const keyLabel = M.getKeyMeta(s.originalKey).shortLabel;
+      const hasNotes = Boolean(s.hasMelody) || countNotesInSong(s) > 0;
       const badge = s.isOnlineResult
         ? `<span class="mini-tag online">온라인 CCM</span>`
-        : (s.hasMelody
-          ? `<span class="mini-tag melody">오선지 멜로디+코드</span>`
-          : `<span class="mini-tag">워십 코드 악보</span>`);
+        : (hasNotes
+          ? `<span class="mini-tag melody">🎼 실제 음표+가사+코드</span>`
+          : `<span class="mini-tag">🎸 코드 차트 (MusicXML/PDF 지원)</span>`);
       return `
         <div class="song-result-item">
           <div>
@@ -1091,8 +1123,27 @@
         </div>
       ` : '';
 
+      const hasNotes = !song.customImageDataUrl && (Boolean(song.hasMelody) || countNotesInSong(song) > 0);
+      const isPlayingThis = playingSheetIdx === idx;
+      const playBtnHtml = hasNotes ? `
+        <div class="sheet-quick-strip no-print">
+          <button type="button" class="play-melody-btn ${isPlayingThis ? 'playing' : ''}" data-action="toggle-play-sheet" data-idx="${idx}">
+            ${isPlayingThis ? '⏹ 멜로디 정지' : `▶ 멜로디 미리듣기 (${escapeHtml(curMeta.shortLabel)}키)`}
+          </button>
+          <span class="mk-saved-hint">실제 음표·가사 완성 악보 · 12키 자동 이조</span>
+        </div>
+      ` : '';
+
+      const ccmAttachHtml = (!hasNotes && !song.customImageDataUrl && state.role === 'leader') ? `
+        <div class="ccm-attach-banner no-print">
+          <span>🎼 <b>저작권 보호 CCM 곡</b>입니다. 보유 중인 <b>MusicXML(.musicxml/.xml)</b>을 올리면 음표·가사·코드 전부 12키 자동 이조되며, 공식 <b>PDF/이미지 악보</b>도 바로 첨부할 수 있습니다.</span>
+          <button type="button" class="btn-soft-accent" style="padding:6px 11px;font-size:12px;" data-action="edit-song" data-idx="${idx}">🎼 실제 악보 불러오기</button>
+        </div>
+      ` : '';
+
       return `
         <article class="final-song-block glass ${isHighlighted ? 'just-updated' : ''}" data-final-idx="${idx}">
+          ${playBtnHtml}
           ${MK ? MK.renderToolbarHtml(markupKey) : ''}
           <div class="sheet-paper-frame" data-sheet-frame="${idx}">
             <div class="sheet-markup-stage">
@@ -1100,6 +1151,7 @@
               <canvas class="sheet-markup-canvas" data-markup-key="${escapeHtml(markupKey)}"></canvas>
             </div>
           </div>
+          ${ccmAttachHtml}
           ${leaderLivePanel}
         </article>
       `;
@@ -1235,16 +1287,34 @@
     return (bars || []).map((b) => (b.chords || []).join(' ')).join(' | ');
   }
 
-  function parseTextToBars(text) {
-    const chunks = String(text || '').split('|').map((s) => s.trim()).filter(Boolean);
-    if (!chunks.length) return [{ chords: ['C'], lyric: '' }];
-    return chunks.map((chunk, i) => ({
-      chords: chunk.split(/\s+/).filter(Boolean).slice(0, 4),
-      lyric: `${i + 1}마디`
-    }));
+  function serializeMelodyBarsToText(bars) {
+    const anyNotes = (bars || []).some((b) => Array.isArray(b.notes) && b.notes.length > 0);
+    if (!anyNotes) return '';
+    return (bars || []).map((b) => M.serializeMelodyBarText(b.notes || [])).join(' | ');
   }
 
-  function addEditorSectionRow(code = 'A', label = '', barsText = '') {
+  function parseTextToBars(chordsText, melodyText = '') {
+    const chordChunks = String(chordsText || '').split('|').map((s) => s.trim());
+    const melodyChunks = String(melodyText || '').trim()
+      ? String(melodyText || '').split('|').map((s) => s.trim())
+      : [];
+    const barCount = Math.max(
+      chordChunks.filter(Boolean).length,
+      melodyChunks.filter(Boolean).length,
+      1
+    );
+    const bars = [];
+    for (let i = 0; i < barCount; i++) {
+      const ch = (chordChunks[i] || '').split(/\s+/).filter(Boolean).slice(0, 4);
+      const notes = melodyChunks[i] ? M.parseMelodyBarText(melodyChunks[i]) : [];
+      const barObj = { chords: ch.length ? ch : ['C'], lyric: '' };
+      if (notes.length) barObj.notes = notes;
+      bars.push(barObj);
+    }
+    return bars;
+  }
+
+  function addEditorSectionRow(code = 'A', label = '', barsText = '', melodyText = '') {
     const host = $('edSectionsContainer');
     if (!host) return;
     const div = document.createElement('div');
@@ -1255,7 +1325,8 @@
         <input class="ed-sec-label" type="text" value="${escapeHtml(label)}" placeholder="구간 설명 (예: Verse, Chorus, Bridge)" />
         <button type="button" class="icon-btn danger ed-del-sec" title="구간 삭제">✕</button>
       </div>
-      <input class="ed-sec-bars" type="text" value="${escapeHtml(barsText)}" placeholder="예: D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4" />
+      <input class="ed-sec-bars" type="text" value="${escapeHtml(barsText)}" placeholder="코드 마디: D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4" />
+      <input class="ed-sec-melody" type="text" value="${escapeHtml(melodyText)}" placeholder="음표+가사 (선택): D4:1(나) G4:2(같) | B4:0.5(은) G4:0.5(죄) B4:2(인)" />
     `;
     div.querySelector('.ed-del-sec').addEventListener('click', () => {
       if (host.children.length > 1) div.remove();
@@ -1270,7 +1341,7 @@
     const isEdit = songIdx >= 0 && state.conti.songs[songIdx];
     const song = isEdit ? state.conti.songs[songIdx] : null;
 
-    $('editorModalTitle').textContent = isEdit ? `✎ [${song.title}] 구간·코드 편집` : '＋ 새 찬양 / 코드 붙여넣기 · 이미지 악보';
+    $('editorModalTitle').textContent = isEdit ? `✎ [${song.title}] 실제 악보·음표·가사·코드 편집` : '＋ 실제 악보 불러오기 (MusicXML·PDF) / 새 곡 만들기';
     $('edTitle').value = song ? song.title : prefillTitle;
     $('edArtist').value = song ? (song.artist || '') : '';
     $('edOrigKey').value = song ? M.normalizeKeyId(song.originalKey) : 'G';
@@ -1278,17 +1349,23 @@
     $('edTimeSig').value = song ? (song.timeSignature || '4/4') : '4/4';
     $('edSongForm').value = song ? (song.songForm || 'A B A B') : 'A B A B';
     if ($('edPasteChordInput')) $('edPasteChordInput').value = '';
+    if ($('edMusicXmlInput')) $('edMusicXmlInput').value = '';
 
     const secHost = $('edSectionsContainer');
     secHost.innerHTML = '';
     if (song && Array.isArray(song.sections) && song.sections.length) {
       song.sections.forEach((sec) => {
-        addEditorSectionRow(sec.code || 'A', sec.label || '', serializeBarsToText(sec.bars));
+        addEditorSectionRow(
+          sec.code || 'A',
+          sec.label || '',
+          serializeBarsToText(sec.bars),
+          serializeMelodyBarsToText(sec.bars)
+        );
       });
     } else {
-      addEditorSectionRow('A', 'Verse (절)', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4');
-      addEditorSectionRow('B', 'Chorus (후렴)', 'G B7 | Em7 G/D | C D | G');
-      addEditorSectionRow('C', 'Bridge (브릿지)', 'C D/C | Bm7 Em7 | Am7 D7 | G');
+      addEditorSectionRow('A', 'Verse (절)', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4', '');
+      addEditorSectionRow('B', 'Chorus (후렴)', 'G B7 | Em7 G/D | C D | G', '');
+      addEditorSectionRow('C', 'Bridge (브릿지)', 'C D/C | Bm7 Em7 | Am7 D7 | G', '');
     }
 
     state.editingCustomImage = song ? (song.customImageDataUrl || '') : '';
@@ -1296,6 +1373,43 @@
     updateEditorImagePreview();
 
     $('songEditorModal').classList.remove('hidden');
+  }
+
+  async function renderPdfFileToSheetImage(file) {
+    if (!window.pdfjsLib) throw new Error('PDF 엔진 로딩 중입니다. 잠시 후 다시 시도해 주세요.');
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const buf = await file.arrayBuffer();
+    const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+    const pagesToRender = Math.min(2, pdf.numPages);
+    const rendered = [];
+    let totalH = 0;
+    const targetW = 940;
+
+    for (let p = 1; p <= pagesToRender; p++) {
+      const page = await pdf.getPage(p);
+      const baseVp = page.getViewport({ scale: 1 });
+      const scale = targetW / baseVp.width;
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      rendered.push(c);
+      totalH += c.height;
+    }
+
+    const out = document.createElement('canvas');
+    out.width = targetW;
+    out.height = totalH;
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, out.width, out.height);
+    let y = 0;
+    rendered.forEach((c) => { octx.drawImage(c, 0, y); y += c.height; });
+    return { dataUrl: out.toDataURL('image/jpeg', 0.78), pageCount: pdf.numPages };
   }
 
   function handleParsePastedChords() {
@@ -1377,8 +1491,11 @@
       const code = (row.querySelector('.ed-sec-code').value || String.fromCharCode(65 + i)).trim().toUpperCase();
       const label = (row.querySelector('.ed-sec-label').value || `구간 ${code}`).trim();
       const barsText = row.querySelector('.ed-sec-bars').value || '';
-      return { code, label, bars: parseTextToBars(barsText) };
+      const melodyText = row.querySelector('.ed-sec-melody')?.value || '';
+      return { code, label, bars: parseTextToBars(barsText, melodyText) };
     });
+
+    const hasAnyMelody = sections.some((sec) => sec.bars.some((b) => Array.isArray(b.notes) && b.notes.length > 0));
 
     if (state.editingSongIndex >= 0 && state.conti.songs[state.editingSongIndex]) {
       const target = state.conti.songs[state.editingSongIndex];
@@ -1390,17 +1507,7 @@
       target.bpm = bpm;
       target.timeSignature = timeSignature;
       target.songForm = songForm;
-      if (target.hasMelody) {
-        sections.forEach((sec, sIdx) => {
-          const oldSec = target.sections[sIdx];
-          if (oldSec && oldSec.bars.length === sec.bars.length) {
-            sec.bars.forEach((b, bIdx) => {
-              if (oldSec.bars[bIdx].notes) b.notes = oldSec.bars[bIdx].notes;
-              if (oldSec.bars[bIdx].lyric) b.lyric = oldSec.bars[bIdx].lyric;
-            });
-          }
-        });
-      }
+      target.hasMelody = hasAnyMelody;
       target.sections = sections;
       target.customImageDataUrl = state.editingCustomImage || '';
     } else {
@@ -1415,7 +1522,7 @@
         bpm,
         timeSignature,
         songForm,
-        hasMelody: false,
+        hasMelody: hasAnyMelody,
         leaderNote: '',
         customImageDataUrl: state.editingCustomImage || '',
         sections
@@ -1466,6 +1573,12 @@
       return `<button type="button" class="${cls.join(' ')}" data-preview-key="${k.id}">${escapeHtml(k.label)}</button>`;
     }).join('');
     $('previewSvgHost').innerHTML = M.renderSongSheetSVG(state.previewSong, { songNumber: '' });
+    const playBtn = $('previewPlayBtn');
+    if (playBtn) {
+      const hasNotes = countNotesInSong(state.previewSong) > 0;
+      playBtn.classList.toggle('hidden', !hasNotes);
+      playBtn.textContent = playingPreview ? '⏹ 멜로디 정지' : `▶ 멜로디 미리듣기 (${M.getKeyMeta(state.previewKey).shortLabel}키)`;
+    }
   }
 
   // ========================================================================
@@ -1623,6 +1736,26 @@
       const idx = parseInt(btn.dataset.idx, 10);
       const scope = btn.dataset.scope || 'builder';
 
+      if (action === 'toggle-play-sheet') {
+        const song = state.conti.songs[idx];
+        if (!song) return;
+        if (playingSheetIdx === idx) {
+          M.stopMelodyPlayback();
+          playingSheetIdx = -1;
+          renderFinalView();
+        } else {
+          playingSheetIdx = idx;
+          playingPreview = false;
+          renderFinalView();
+          M.playSongMelody(song, () => {
+            if (playingSheetIdx === idx) {
+              playingSheetIdx = -1;
+              renderFinalView();
+            }
+          });
+        }
+        return;
+      }
       if (action === 'set-key') setSongKey(idx, btn.dataset.key, scope);
       else if (action === 'sf-append') appendSongFormToken(idx, btn.dataset.token, scope);
       else if (action === 'sf-back') popSongFormToken(idx, scope);
@@ -1669,21 +1802,52 @@
     $('finalSheetsContainer')?.addEventListener('input', handleSongControlsInput);
 
     // Song Editor Modal
+    $('edMusicXmlInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || !MXML) return;
+      try {
+        const text = await file.text();
+        const parsed = MXML.parseMusicXML(text, file.name);
+        $('edTitle').value = parsed.title;
+        $('edArtist').value = parsed.artist;
+        $('edOrigKey').value = M.normalizeKeyId(parsed.originalKey);
+        $('edBpm').value = parsed.bpm || 76;
+        $('edTimeSig').value = parsed.timeSignature || '4/4';
+        $('edSongForm').value = parsed.songForm || 'A B A B';
+        const secHost = $('edSectionsContainer');
+        secHost.innerHTML = '';
+        parsed.sections.forEach((sec) => {
+          addEditorSectionRow(sec.code, sec.label, serializeBarsToText(sec.bars), serializeMelodyBarsToText(sec.bars));
+        });
+        const totalN = countNotesInSong(parsed);
+        showToast(`🎼 MusicXML 불러오기 완료! (${parsed.sections.length}구간 · 음표 ${totalN}개 · ${M.getKeyMeta(parsed.originalKey).shortLabel}키 — 12키 자동 이조 가능)`, 3600);
+      } catch (err) {
+        showToast(`❌ MusicXML 오류: ${err && err.message ? err.message : '파일을 확인해 주세요.'}`, 3400);
+      }
+    });
     $('parsePastedChordsBtn')?.addEventListener('click', handleParsePastedChords);
     $('addSectionRowBtn')?.addEventListener('click', () => {
       const count = document.querySelectorAll('#edSectionsContainer .ed-sec-row').length;
       const nextCode = String.fromCharCode(65 + Math.min(25, count));
-      addEditorSectionRow(nextCode, `구간 ${nextCode}`, '');
+      addEditorSectionRow(nextCode, `구간 ${nextCode}`, '', '');
     });
     $('edSheetImageInput')?.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       try {
-        state.editingCustomImage = await compressUploadedImage(file);
-        updateEditorImagePreview();
-        showToast('🖼️ 악보 이미지가 첨부되었습니다.');
-      } catch (_) {
-        showToast('이미지를 읽을 수 없습니다.');
+        if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+          showToast('📄 PDF 악보를 고화질로 변환하는 중...', 2000);
+          const res = await renderPdfFileToSheetImage(file);
+          state.editingCustomImage = res.dataUrl;
+          updateEditorImagePreview();
+          showToast(`📄 PDF 악보(${res.pageCount}쪽 중 최대 2쪽)가 첨부되었습니다!`);
+        } else {
+          state.editingCustomImage = await compressUploadedImage(file);
+          updateEditorImagePreview();
+          showToast('🖼️ 악보 이미지가 첨부되었습니다.');
+        }
+      } catch (err) {
+        showToast(err && err.message ? err.message : '악보 파일을 읽을 수 없습니다.');
       }
     });
     $('clearSheetImageBtn')?.addEventListener('click', () => {
@@ -1699,11 +1863,32 @@
     $('previewKeyBar')?.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-preview-key]');
       if (!btn) return;
+      if (playingPreview) { M.stopMelodyPlayback(); playingPreview = false; }
       state.previewKey = btn.dataset.previewKey;
       renderPreviewModalContent();
     });
-    $('closePreviewModalBtn')?.addEventListener('click', () => $('previewModal').classList.add('hidden'));
-    $('closePreviewBtn2')?.addEventListener('click', () => $('previewModal').classList.add('hidden'));
+    $('previewPlayBtn')?.addEventListener('click', () => {
+      if (!state.previewSong) return;
+      if (playingPreview) {
+        M.stopMelodyPlayback();
+        playingPreview = false;
+        renderPreviewModalContent();
+      } else {
+        playingSheetIdx = -1;
+        playingPreview = true;
+        renderPreviewModalContent();
+        M.playSongMelody(state.previewSong, () => {
+          playingPreview = false;
+          renderPreviewModalContent();
+        });
+      }
+    });
+    const closePreview = () => {
+      if (playingPreview) { M.stopMelodyPlayback(); playingPreview = false; }
+      $('previewModal').classList.add('hidden');
+    };
+    $('closePreviewModalBtn')?.addEventListener('click', closePreview);
+    $('closePreviewBtn2')?.addEventListener('click', closePreview);
     $('addFromPreviewBtn')?.addEventListener('click', () => {
       if (!state.previewSong) return;
       state.previewSong.uid = makeUid('song');
