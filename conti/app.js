@@ -17,10 +17,13 @@
   const LIB = window.LuminaSongLibrary;
   const MK = window.LuminaSheetMarkup;
   const MXML = window.LuminaMusicXMLParser;
+  const IMGTR = window.LuminaImageSheetTransposer;
 
   let playingSheetIdx = -1;
   let playingPreview = false;
   const openRangeEditors = new Set();
+  const scanningSheetIdxSet = new Set();
+  let activeChordPinIdx = -1;
 
   // ========================================================================
   // State
@@ -133,7 +136,8 @@
           bpm: s.bpm,
           ts: s.timeSignature,
           sec: s.sections,
-          img: s.customImageDataUrl ? s.customImageDataUrl.length : 0
+          img: s.customImageDataUrl ? s.customImageDataUrl.length : 0,
+          dc: Array.isArray(s.detectedChords) ? s.detectedChords.length : 0
         }))
       });
     } catch (_) {
@@ -1117,21 +1121,46 @@
   // ========================================================================
   // UI Rendering — Tab 2 (Final Sheet View + Markup Canvas for Leader & Members)
   // ========================================================================
-  function renderCustomImageSheetHtml(song, songNum) {
+  function renderCustomImageSheetHtml(song, songNum, songIdx) {
     const origMeta = M.getKeyMeta(song.originalKey);
     const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
     const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
     const keyTag = M.getKeyChangeTag(song.originalKey, song.currentKey);
     const sfDisplay = M.formatSongFormDisplay(song.songForm) || '자유 진행';
     const keySub = delta === 0 ? `원키 · ♩=${song.bpm || 76}` : `전조확인 ✓ (${delta > 0 ? '+' : ''}${delta}반음)`;
+    const detectedCount = Array.isArray(song.detectedChords) ? song.detectedChords.length : 0;
+    const isScanning = scanningSheetIdxSet.has(songIdx);
+    const isPinOn = activeChordPinIdx === songIdx;
 
-    const chordLines = (song.sections || []).map((sec) => {
-      const trs = [];
-      (sec.bars || []).forEach((b) => (b.chords || []).forEach((c) => {
-        if (c) trs.push(M.transposeChord(c, song.originalKey, song.currentKey || song.originalKey));
-      }));
-      return `<span>[${escapeHtml(sec.code)}] ${escapeHtml(trs.join(' - '))}</span>`;
-    }).join('');
+    // Show top chord strip only when image doesn't yet have in-place detected chords
+    const chordLines = (!detectedCount && Array.isArray(song.sections))
+      ? song.sections.map((sec) => {
+          const trs = [];
+          (sec.bars || []).forEach((b) => (b.chords || []).forEach((c) => {
+            if (c) trs.push(M.transposeChord(c, song.originalKey, song.currentKey || song.originalKey));
+          }));
+          return `<span>[${escapeHtml(sec.code)}] ${escapeHtml(trs.join(' - '))}</span>`;
+        }).join('')
+      : '';
+
+    const ocrBarHtml = state.role === 'leader' ? `
+      <div class="img-ocr-strip no-print">
+        <div class="img-ocr-actions">
+          <button type="button" class="img-ocr-btn" data-action="scan-img-chords" data-idx="${songIdx}" ${isScanning ? 'disabled' : ''}>
+            ${isScanning ? '⏳ 이미지 분석 중...' : (detectedCount ? `🧠 코드 다시 인식 (${detectedCount}개 적용됨)` : '🧠 이미지 코드 자동 인식 · 이미지 내 이조')}
+          </button>
+          <button type="button" class="img-ocr-btn ${isPinOn ? 'pin-active' : 'ghost'}" data-action="toggle-chord-pin" data-idx="${songIdx}">
+            ${isPinOn ? '✓ 코드 찍기 중 (악보 위를 탭하세요)' : '📍 코드 직접 찍기'}
+          </button>
+          ${detectedCount ? `<button type="button" class="img-ocr-btn ghost" data-action="clear-img-chords" data-idx="${songIdx}">↺ 인식 초기화</button>` : ''}
+        </div>
+        <div class="img-ocr-note">
+          ${detectedCount
+            ? `✅ 이미지 속 코드 <b>${detectedCount}개</b>를 찾아 <b>이미지 위에서 직접 바뀐 키로 덮어씁니다</b>. 누락된 코드는 <b>[📍 코드 직접 찍기]</b>로 추가하세요.`
+            : `💡 <b>[🧠 이미지 코드 자동 인식]</b>을 누르면 이미지 속 코드 위치를 찾아 <b>키 변경 시 악보 이미지 자체의 코드가 바뀝니다</b>. (음표 머리·조표까지 완벽히 다시 그리려면 <b>.musicxml</b> 파일 업로드를 권장합니다)`}
+        </div>
+      </div>
+    ` : '';
 
     return `
       <div class="custom-img-sheet">
@@ -1149,11 +1178,24 @@
             <small>${escapeHtml(keySub)}</small>
           </div>
         </div>
+        ${ocrBarHtml}
         ${chordLines ? `<div class="custom-img-chords">${chordLines}</div>` : ''}
-        <img class="custom-sheet-photo" src="${song.customImageDataUrl}" alt="${escapeHtml(song.title)} 악보 이미지" />
+        <div class="custom-sheet-canvas-wrap ${isPinOn ? 'pin-mode-on' : ''}" data-pin-wrap="${songIdx}">
+          <canvas class="custom-sheet-canvas" data-img-sheet-idx="${songIdx}"></canvas>
+        </div>
         ${song.leaderNote ? `<p style="margin:8px 0 0;font-size:12.5px;font-weight:750;color:#0369a1;">💬 인도자 메모: ${escapeHtml(song.leaderNote)}</p>` : ''}
       </div>
     `;
+  }
+
+  function hydrateCustomImageCanvases(container) {
+    if (!IMGTR || !container) return;
+    container.querySelectorAll('canvas[data-img-sheet-idx]').forEach((canvas) => {
+      const idx = parseInt(canvas.dataset.imgSheetIdx, 10);
+      const song = state.conti.songs[idx];
+      if (!song || !song.customImageDataUrl) return;
+      IMGTR.renderTransposedSheetCanvas(canvas, song).catch(() => {});
+    });
   }
 
   function renderFinalView(highlightUids = null) {
@@ -1212,7 +1254,7 @@
       const songNum = idx + 1;
       const markupKey = getMarkupKeyForSong(song);
       const sheetContent = song.customImageDataUrl
-        ? renderCustomImageSheetHtml(song, songNum)
+        ? renderCustomImageSheetHtml(song, songNum, idx)
         : M.renderSongSheetSVG(song, { songNumber: songNum });
 
       const isHighlighted = highlightUids && highlightUids.has(song.uid || song.id);
@@ -1276,7 +1318,8 @@
       `;
     }).join('');
 
-    // Mount all freehand markup canvases over freshly rendered sheets
+    // Mount all freehand markup canvases & render in-place transposed sheet canvases
+    hydrateCustomImageCanvases(sheetsHost);
     if (MK) MK.mountAll(sheetsHost);
 
     if (highlightUids && highlightUids.size > 0) {
@@ -1292,7 +1335,7 @@
     if (!frame || !song) return;
     const markupKey = getMarkupKeyForSong(song);
     const sheetContent = song.customImageDataUrl
-      ? renderCustomImageSheetHtml(song, idx + 1)
+      ? renderCustomImageSheetHtml(song, idx + 1, idx)
       : M.renderSongSheetSVG(song, { songNumber: idx + 1 });
     frame.innerHTML = `
       <div class="sheet-markup-stage">
@@ -1300,6 +1343,7 @@
         <canvas class="sheet-markup-canvas" data-markup-key="${escapeHtml(markupKey)}"></canvas>
       </div>
     `;
+    hydrateCustomImageCanvases(frame);
     if (MK) MK.mountAll($('finalSheetsContainer'));
   }
 
@@ -2049,7 +2093,71 @@
       renderFinalView();
     });
 
+    async function handleScanImageChords(idx) {
+      const song = state.conti.songs[idx];
+      if (!song || !song.customImageDataUrl || !IMGTR) return;
+      if (scanningSheetIdxSet.has(idx)) return;
+      scanningSheetIdxSet.add(idx);
+      renderFinalView();
+      showToast('🧠 악보 이미지를 분석해 코드 위치를 찾는 중입니다... (최초 1회 약 5~10초)', 3200);
+      try {
+        const res = await IMGTR.scanSheetImageForChords(song.customImageDataUrl, (msg) => {
+          const btn = document.querySelector(`button[data-action="scan-img-chords"][data-idx="${idx}"]`);
+          if (btn) btn.textContent = `⏳ ${msg}`;
+        });
+        song.detectedChords = res.detectedChords || [];
+        if (res.detectedChords && res.detectedChords.length > 0 && res.detectedKey) {
+          song.originalKey = res.detectedKey;
+          song.currentKey = res.detectedKey;
+        }
+        saveLocalStorage();
+        recalcPendingChanges();
+        if (res.detectedChords.length > 0) {
+          showToast(`✅ 코드 ${res.detectedChords.length}개 인식 완료! (원키 추정: ${M.getKeyMeta(song.originalKey).shortLabel}키) 이제 키를 바꾸면 이미지 위 코드가 직접 바뀝니다!`, 4000);
+        } else {
+          showToast('⚠️ 코드를 자동 인식하지 못했습니다. [📍 코드 직접 찍기]로 악보 위 코드를 직접 지정해 주세요.', 3800);
+        }
+      } catch (err) {
+        showToast(`❌ 이미지 분석 실패: ${err && err.message ? err.message : '네트워크 확인'}`, 3500);
+      } finally {
+        scanningSheetIdxSet.delete(idx);
+        renderFinalView();
+      }
+    }
+
     function handleSongControlsClick(e) {
+      // Handle tap-to-add manual chord pin directly on the uploaded sheet image canvas
+      if (activeChordPinIdx >= 0) {
+        const wrap = e.target.closest('[data-pin-wrap]');
+        if (wrap && parseInt(wrap.dataset.pinWrap, 10) === activeChordPinIdx) {
+          const canvas = wrap.querySelector('canvas[data-img-sheet-idx]');
+          const song = state.conti.songs[activeChordPinIdx];
+          if (canvas && song) {
+            const rect = canvas.getBoundingClientRect();
+            const relX = Math.max(0.01, Math.min(0.95, (e.clientX - rect.left) / rect.width));
+            const relY = Math.max(0.01, Math.min(0.95, (e.clientY - rect.top) / rect.height));
+            const rawChord = window.prompt('이 위치의 원본 코드를 입력하세요 (예: G, D/F#, Em7, C, A7sus4):');
+            if (rawChord && rawChord.trim()) {
+              if (!Array.isArray(song.detectedChords)) song.detectedChords = [];
+              song.detectedChords.push({
+                id: 'ch-' + Math.random().toString(36).slice(2, 8),
+                orig: rawChord.trim(),
+                x: +relX.toFixed(5),
+                y: +(Math.max(0, relY - 0.012)).toFixed(5),
+                w: 0.048,
+                h: 0.026,
+                manual: true
+              });
+              saveLocalStorage();
+              recalcPendingChanges();
+              renderFinalView();
+              showToast(`📍 [${rawChord.trim()}] 코드 위치 저장 완료! 이제 키를 바꾸면 이 자리에서 자동 이조됩니다.`);
+            }
+          }
+          return;
+        }
+      }
+
       // Check freehand markup toolbar clicks FIRST (works for BOTH leader & team member!)
       if (MK && MK.handleToolbarClick(e)) return;
 
@@ -2058,6 +2166,28 @@
       const action = btn.dataset.action;
       const idx = parseInt(btn.dataset.idx, 10);
       const scope = btn.dataset.scope || 'builder';
+
+      if (action === 'scan-img-chords') {
+        handleScanImageChords(idx);
+        return;
+      }
+      if (action === 'toggle-chord-pin') {
+        activeChordPinIdx = activeChordPinIdx === idx ? -1 : idx;
+        renderFinalView();
+        if (activeChordPinIdx === idx) showToast('📍 악보 이미지에서 코드가 있는 자리를 탭해 코드를 지정하세요.', 2800);
+        return;
+      }
+      if (action === 'clear-img-chords') {
+        const song = state.conti.songs[idx];
+        if (!song) return;
+        song.detectedChords = [];
+        activeChordPinIdx = -1;
+        saveLocalStorage();
+        recalcPendingChanges();
+        renderFinalView();
+        showToast('↺ 이미지 코드 인식을 초기화했습니다.');
+        return;
+      }
 
       if (action === 'toggle-play-sheet') {
         const song = state.conti.songs[idx];

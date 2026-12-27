@@ -1,14 +1,15 @@
-const CACHE = 'deohaneun-conti-v8';
+const CACHE = 'deohaneun-conti-v9';
 const ASSETS = [
   './',
   './index.html',
   '../church-gate.js?v=1',
-  './styles.css?v=7',
-  './music-engine.js?v=7',
-  './musicxml-parser.js?v=7',
-  './song-library.js?v=7',
-  './markup-layer.js?v=7',
-  './app.js?v=7',
+  './styles.css?v=8',
+  './music-engine.js?v=8',
+  './musicxml-parser.js?v=8',
+  './image-sheet-transposer.js?v=8',
+  './song-library.js?v=8',
+  './markup-layer.js?v=8',
+  './app.js?v=8',
   './manifest.json',
   './icon.svg',
   './icon-192.png',
