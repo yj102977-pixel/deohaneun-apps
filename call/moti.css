@@ -1,0 +1,258 @@
+/* ==========================================================================
+   Moti-Style Damped Spring Physics Motion System (Web / iPhone / iPad / APK)
+   - Authentic spring physics: Press/Rebound, Emerald Ripple, AnimatePresence
+     Modal In/Out, Directional Overlay In/Out, Staggered View Enter, Toast Pop
+   ========================================================================== */
+
+:root {
+  --moti-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --moti-spring-snappy: cubic-bezier(0.32, 1.56, 0.58, 1);
+  --moti-spring-gentle: cubic-bezier(0.22, 1.24, 0.36, 1);
+  --moti-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    /* Stiffness 320, Damping 20, Mass 0.85 */
+    --moti-spring: linear(
+      0, 0.014, 0.055, 0.119, 0.201, 0.295, 0.396, 0.499, 0.599, 0.694,
+      0.779, 0.854, 0.917, 0.967, 1.005, 1.031, 1.046, 1.053, 1.052, 1.046,
+      1.037, 1.026, 1.016, 1.007, 1.001, 0.997, 0.995, 0.996, 0.997, 0.999, 1
+    );
+    /* Stiffness 460, Damping 22, Mass 0.72 */
+    --moti-spring-snappy: linear(
+      0, 0.025, 0.094, 0.198, 0.325, 0.464, 0.604, 0.735, 0.848, 0.939,
+      1.006, 1.048, 1.069, 1.073, 1.064, 1.048, 1.030, 1.014, 1.002, 0.995,
+      0.993, 0.994, 0.997, 0.999, 1
+    );
+    /* Stiffness 250, Damping 21, Mass 0.95 */
+    --moti-spring-gentle: linear(
+      0, 0.010, 0.040, 0.088, 0.151, 0.225, 0.308, 0.395, 0.483, 0.570,
+      0.652, 0.728, 0.796, 0.855, 0.905, 0.946, 0.978, 1.002, 1.018, 1.027,
+      1.031, 1.031, 1.027, 1.021, 1.015, 1.009, 1.004, 1.001, 0.999, 0.999, 1
+    );
+  }
+}
+
+/* ==================== 1. MOTI PRESSABLE (BUTTONS & CARDS) ==================== */
+.moti-pressable-host {
+  position: relative;
+  overflow: hidden;
+  will-change: transform;
+}
+
+.moti-pressed {
+  transform: scale(0.932) translateY(1.5px) !important;
+  transition: transform 95ms cubic-bezier(0.2, 0, 0, 1), filter 95ms ease !important;
+  filter: brightness(1.1);
+}
+
+.moti-rebound {
+  animation: motiSpringRebound 380ms var(--moti-spring-snappy) both;
+}
+
+@keyframes motiSpringRebound {
+  0%   { transform: scale(0.932) translateY(1.5px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+.moti-ripple-dot {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 3;
+  background: radial-gradient(circle, rgba(236, 253, 245, 0.52) 0%, rgba(52, 211, 153, 0.26) 55%, rgba(16, 185, 129, 0) 100%);
+  transform: translate(-50%, -50%) scale(0);
+  animation: motiRippleBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes motiRippleBurst {
+  0%   { transform: translate(-50%, -50%) scale(0); opacity: 0.95; }
+  70%  { opacity: 0.42; }
+  100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+}
+
+/* ==================== 2. MOTI VIEW STAGGERED ENTRANCE ==================== */
+.moti-enter-item {
+  animation: motiItemSpringIn 440ms var(--moti-spring) both;
+  animation-delay: var(--moti-delay, 0ms);
+}
+
+@keyframes motiItemSpringIn {
+  0%   { opacity: 0; transform: translateY(16px) scale(0.91); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Screen Transition Spring */
+.screen.active {
+  animation: motiScreenIn 380ms var(--moti-spring-gentle) both;
+}
+
+@keyframes motiScreenIn {
+  0%   { opacity: 0; transform: translateY(14px) scale(0.982); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Active Call / Staff Alert Pop-In */
+.staff-alert-card,
+.pastor-active-card,
+.ac-item {
+  animation: motiAlertPopIn 460ms var(--moti-spring) both;
+}
+
+@keyframes motiAlertPopIn {
+  0%   { opacity: 0; transform: translateY(-16px) scale(0.90); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Bottom Tab Active Capsule & Icon Spring */
+.tab-active-capsule {
+  transition: transform 420ms var(--moti-spring) !important;
+}
+.tab-item.active .tab-icon {
+  animation: motiTabIconBounce 400ms var(--moti-spring-snappy) both;
+}
+@keyframes motiTabIconBounce {
+  0%   { transform: scale(0.82) translateY(2px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+/* ==================== 3. ANIMATEPRESENCE — MODAL / POPUP IN & OUT ==================== */
+.modal-backdrop.moti-modal-in,
+.pin-gate-overlay.moti-modal-in {
+  animation: motiBackdropIn 230ms ease-out both;
+}
+.modal-backdrop.moti-modal-in > .modal-glass-sheet,
+.modal-backdrop.moti-modal-in > .modal-card,
+.pin-gate-overlay.moti-modal-in > .pin-gate-card {
+  animation: motiPopupIn 440ms var(--moti-spring-gentle) both;
+}
+
+.modal-backdrop.moti-modal-out,
+.pin-gate-overlay.moti-modal-out {
+  pointer-events: none;
+  animation: motiBackdropOut 200ms var(--moti-exit) forwards;
+}
+.modal-backdrop.moti-modal-out > .modal-glass-sheet,
+.modal-backdrop.moti-modal-out > .modal-card,
+.pin-gate-overlay.moti-modal-out > .pin-gate-card {
+  animation: motiPopupOut 190ms var(--moti-exit) forwards;
+}
+
+@keyframes motiBackdropIn {
+  0%   { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes motiBackdropOut {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes motiPopupIn {
+  0%   { opacity: 0; transform: translateY(32px) scale(0.89); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes motiPopupOut {
+  0%   { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(20px) scale(0.92); }
+}
+
+/* ==================== 4. ANIMATEPRESENCE — PAD FLOATING OVERLAY IN & OUT ==================== */
+.overlay-scrim.moti-scrim-in {
+  animation: motiBackdropIn 220ms ease-out both;
+}
+.overlay-scrim.moti-scrim-out {
+  pointer-events: none;
+  animation: motiBackdropOut 190ms var(--moti-exit) forwards;
+}
+
+.overlay-drawer.pos-right.moti-ov-in {
+  animation: motiOvRightIn 440ms var(--moti-spring-gentle) both;
+}
+.overlay-drawer.pos-right.moti-ov-out {
+  pointer-events: none;
+  animation: motiOvRightOut 190ms var(--moti-exit) forwards;
+}
+
+.overlay-drawer.pos-left.moti-ov-in {
+  animation: motiOvLeftIn 440ms var(--moti-spring-gentle) both;
+}
+.overlay-drawer.pos-left.moti-ov-out {
+  pointer-events: none;
+  animation: motiOvLeftOut 190ms var(--moti-exit) forwards;
+}
+
+.overlay-drawer.pos-bottom.moti-ov-in {
+  animation: motiOvBottomIn 440ms var(--moti-spring-gentle) both;
+}
+.overlay-drawer.pos-bottom.moti-ov-out {
+  pointer-events: none;
+  animation: motiOvBottomOut 190ms var(--moti-exit) forwards;
+}
+
+@keyframes motiOvRightIn {
+  0%   { opacity: 0; transform: translateX(58px) scale(0.92); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes motiOvRightOut {
+  0%   { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(46px) scale(0.94); }
+}
+@keyframes motiOvLeftIn {
+  0%   { opacity: 0; transform: translateX(-58px) scale(0.92); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes motiOvLeftOut {
+  0%   { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-46px) scale(0.94); }
+}
+@keyframes motiOvBottomIn {
+  0%   { opacity: 0; transform: translateX(-50%) translateY(58px) scale(0.93); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes motiOvBottomOut {
+  0%   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(42px) scale(0.94); }
+}
+
+/* Floating Handle Spring Entrance & Breathing Halo */
+.floating-handle-wrap.moti-handle-pop {
+  animation: motiHandlePopIn 520ms var(--moti-spring) both;
+}
+@keyframes motiHandlePopIn {
+  0%   { opacity: 0; transform: scale(0.55); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ==================== 5. TOAST SPRING POP-IN / POP-OUT ==================== */
+.glass-toast {
+  transition: opacity 220ms ease, transform 400ms var(--moti-spring) !important;
+  transform: translateX(-50%) translateY(-20px) scale(0.88) !important;
+}
+.glass-toast.show {
+  opacity: 1 !important;
+  transform: translateX(-50%) translateY(0) scale(1) !important;
+}
+
+.toast.moti-toast-in {
+  animation: motiToastUpIn 380ms var(--moti-spring-snappy) both;
+}
+.toast.moti-toast-out {
+  animation: motiToastUpOut 180ms var(--moti-exit) forwards;
+}
+@keyframes motiToastUpIn {
+  0%   { opacity: 0; transform: translateX(-50%) translateY(24px) scale(0.86); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes motiToastUpOut {
+  0%   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.90); }
+}
+
+/* Respect accessibility reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

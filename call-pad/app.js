@@ -218,6 +218,10 @@
   function showToast(msg, ms = 2500) {
     const el = $('toast');
     if (!el) return;
+    if (window.Moti && typeof window.Moti.showSpringToast === 'function') {
+      window.Moti.showSpringToast(el, msg, ms);
+      return;
+    }
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(showToast._t);
@@ -296,18 +300,29 @@
       $('pinCancelChangeBtn').classList.add('hidden');
     }
 
-    $('pinGateOverlay').classList.remove('hidden');
+    if (window.Moti) window.Moti.openModal($('pinGateOverlay'), 'grid');
+    else $('pinGateOverlay').classList.remove('hidden');
     if (mode !== 'change') $('padWorkspace').classList.add('hidden');
     setTimeout(() => (mode === 'change' ? $('pinCurrentInput') : $('pinMainInput'))?.focus(), 80);
   }
 
   function enterUnlockedPad() {
     state.unlocked = true;
-    $('pinGateOverlay').classList.add('hidden');
+    if (window.Moti) window.Moti.closeModal($('pinGateOverlay'), true);
+    else $('pinGateOverlay').classList.add('hidden');
     $('padWorkspace').classList.remove('hidden');
     applyDockPosition();
     updateResponsiveLayout();
     renderAllCallViews();
+    const hw = $('floatingHandleWrap');
+    if (hw) {
+      hw.classList.remove('moti-handle-pop');
+      void hw.offsetWidth;
+      hw.classList.add('moti-handle-pop');
+    }
+    if (window.Moti && !$('slideOverStrip').classList.contains('hidden')) {
+      window.Moti.staggerChildren($('soButtonsGrid'), '.call-tile', 26, 260);
+    }
     connectRealtime();
     syncAndroidPadBridge();
   }
@@ -390,7 +405,8 @@
         }
         if (!res.ok || !data.ok) throw new Error('change_fail');
         safeSet(getUnlockKey(roomKey), String(data.pinVersion || 1));
-        $('pinGateOverlay').classList.add('hidden');
+        if (window.Moti) window.Moti.closeModal($('pinGateOverlay'), true);
+        else $('pinGateOverlay').classList.add('hidden');
         showToast('🔐 비밀번호를 변경했습니다!');
         return;
       }
@@ -672,8 +688,15 @@
 
   function setDrawerOpen(open) {
     state.drawerOpen = Boolean(open);
-    $('overlayDrawer')?.classList.toggle('hidden', !state.drawerOpen);
-    $('overlayScrim')?.classList.toggle('hidden', !state.drawerOpen);
+    const dr = $('overlayDrawer');
+    const sc = $('overlayScrim');
+    if (window.Moti) {
+      if (state.drawerOpen) window.Moti.openOverlay(dr, sc);
+      else window.Moti.closeOverlay(dr, sc);
+    } else {
+      dr?.classList.toggle('hidden', !state.drawerOpen);
+      sc?.classList.toggle('hidden', !state.drawerOpen);
+    }
     $('floatingCallHandle')?.setAttribute('aria-expanded', String(state.drawerOpen));
   }
 
@@ -940,7 +963,8 @@
     $('emojiGrid').querySelectorAll('.emo-btn').forEach((x) => x.classList.toggle('active', x.dataset.emo === state.edEmoji));
     $('colorRow').querySelectorAll('.c-dot').forEach((x) => x.classList.toggle('active', x.dataset.color === state.edColor));
     $('deleteBtnEdBtn').classList.toggle('hidden', !existing);
-    $('btnEditorModal').classList.remove('hidden');
+    if (window.Moti) window.Moti.openModal($('btnEditorModal'), 'grid');
+    else $('btnEditorModal').classList.remove('hidden');
   }
 
   async function saveBtnEditor() {
@@ -961,7 +985,8 @@
     } else {
       state.buttons.push(item);
     }
-    $('btnEditorModal').classList.add('hidden');
+    if (window.Moti) window.Moti.closeModal($('btnEditorModal'), true);
+    else $('btnEditorModal').classList.add('hidden');
     await syncButtonsToServer();
     showToast(`🌿 [${label}] 저장됨 (폰과 실시간 동기화 완료!)`);
   }
@@ -975,7 +1000,10 @@
     ['pinCurrentInput', 'pinMainInput', 'pinConfirmInput'].forEach((id) => {
       $(id)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitPinForm(); } });
     });
-    $('pinCancelChangeBtn')?.addEventListener('click', () => $('pinGateOverlay').classList.add('hidden'));
+    $('pinCancelChangeBtn')?.addEventListener('click', () => {
+      if (window.Moti) window.Moti.closeModal($('pinGateOverlay'), true);
+      else $('pinGateOverlay').classList.add('hidden');
+    });
     $('pinGateEditRoomBtn')?.addEventListener('click', () => $('pinGateRoomEditRow').classList.toggle('hidden'));
     $('pinGateRoomApplyBtn')?.addEventListener('click', () => {
       const next = ($('pinGateRoomInput').value || '').trim();
@@ -1085,49 +1113,54 @@
       state.edColor = d.dataset.color;
       $('colorRow').querySelectorAll('.c-dot').forEach((x) => x.classList.toggle('active', x.dataset.color === state.edColor));
     });
-    $('closeBtnEdBtn')?.addEventListener('click', () => $('btnEditorModal').classList.add('hidden'));
-    $('cancelBtnEdBtn')?.addEventListener('click', () => $('btnEditorModal').classList.add('hidden'));
+    const closeBtnEd = () => (window.Moti ? window.Moti.closeModal($('btnEditorModal'), true) : $('btnEditorModal').classList.add('hidden'));
+    $('closeBtnEdBtn')?.addEventListener('click', closeBtnEd);
+    $('cancelBtnEdBtn')?.addEventListener('click', closeBtnEd);
+    $('btnEditorModal')?.addEventListener('click', (e) => { if (e.target === $('btnEditorModal')) closeBtnEd(); });
     $('saveBtnEdBtn')?.addEventListener('click', saveBtnEditor);
     $('deleteBtnEdBtn')?.addEventListener('click', async () => {
       if (!state.editingBtnId) return;
       state.buttons = state.buttons.filter((b) => b.id !== state.editingBtnId);
-      $('btnEditorModal').classList.add('hidden');
+      closeBtnEd();
       await syncButtonsToServer();
       showToast('호출 버튼을 삭제했습니다.');
     });
 
     // Settings Modal
+    const closeSettings = () => (window.Moti ? window.Moti.closeModal($('settingsModal'), true) : $('settingsModal').classList.add('hidden'));
     $('openSettingsBtn')?.addEventListener('click', () => {
       $('setRoomInput').value = state.roomCode;
       updateConnectionUI();
-      $('settingsModal').classList.remove('hidden');
+      if (window.Moti) window.Moti.openModal($('settingsModal'), 'grid');
+      else $('settingsModal').classList.remove('hidden');
     });
-    $('closeSettingsBtn')?.addEventListener('click', () => $('settingsModal').classList.add('hidden'));
+    $('closeSettingsBtn')?.addEventListener('click', closeSettings);
+    $('settingsModal')?.addEventListener('click', (e) => { if (e.target === $('settingsModal')) closeSettings(); });
     $('saveRoomBtn')?.addEventListener('click', () => {
       const next = ($('setRoomInput').value || '').trim();
       if (!next) return;
       state.roomCode = next;
       safeSet('churchcall_room_code', next);
-      $('settingsModal').classList.add('hidden');
+      closeSettings();
       state.unlocked = false;
       disconnectRealtime();
       checkPastorAuthAndBoot();
     });
     $('setPosRightBtn')?.addEventListener('click', () => {
-      state.handlePos = { xRatio: 0.98, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.98, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); closeSettings();
     });
     $('setPosLeftBtn')?.addEventListener('click', () => {
-      state.handlePos = { xRatio: 0.02, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.02, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); closeSettings();
     });
     $('setPosBottomBtn')?.addEventListener('click', () => {
-      state.handlePos = { xRatio: 0.50, yRatio: 0.96 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.50, yRatio: 0.96 }; saveHandlePos(); applyDockPosition(); closeSettings();
     });
     $('setPosBottomRightBtn')?.addEventListener('click', () => {
-      state.handlePos = { xRatio: 0.96, yRatio: 0.94 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.96, yRatio: 0.94 }; saveHandlePos(); applyDockPosition(); closeSettings();
     });
     $('openChangePinBtn')?.addEventListener('click', () => {
-      $('settingsModal').classList.add('hidden');
-      showPinGate('change');
+      closeSettings();
+      setTimeout(() => showPinGate('change'), 180);
     });
 
     // Resize & Visibility Catch-up

@@ -1,9 +1,11 @@
-const CACHE_NAME = 'deohaneun-call-pad-v2';
+const CACHE_NAME = 'deohaneun-call-pad-v3';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=2',
-  './app.js?v=2',
+  './styles.css?v=3',
+  './moti.css?v=3',
+  './moti.js?v=3',
+  './app.js?v=3',
   './manifest.json',
   './icon.svg',
   './icon-192.png',

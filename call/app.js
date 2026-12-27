@@ -336,7 +336,8 @@
       $('submitPastorPinBtn').textContent = '인증하고 입장';
     }
 
-    $('pastorPinModal').style.display = 'grid';
+    if (window.Moti) window.Moti.openModal($('pastorPinModal'), 'grid');
+    else $('pastorPinModal').style.display = 'grid';
     setTimeout(() => {
       const target = mode === 'change' ? $('pastorPinCurrentInput') : $('pastorPinInput');
       if (target) target.focus();
@@ -345,7 +346,8 @@
 
   function closePastorPinModal() {
     pastorPinModalOpen = false;
-    $('pastorPinModal').style.display = 'none';
+    if (window.Moti) window.Moti.closeModal($('pastorPinModal'), false);
+    else $('pastorPinModal').style.display = 'none';
     setPinModalError('');
   }
 
@@ -1417,7 +1419,8 @@
         renderAllViews();
         await postCloudRoom('/room/buttons', { buttons: state.buttons }).catch(() => {});
       }
-      $('buttonEditorModal').style.display = 'none';
+      if (window.Moti) window.Moti.closeModal($('buttonEditorModal'), false);
+      else $('buttonEditorModal').style.display = 'none';
       showToast(editingButtonId ? '호출 버튼을 수정했습니다.' : `🌿 [${label}] 새 호출 버튼이 추가되었습니다!`);
     } catch (e) {
       showToast(e.message);
@@ -1434,7 +1437,8 @@
         renderAllViews();
         await postCloudRoom('/room/buttons', { buttons: state.buttons }).catch(() => {});
       }
-      $('buttonEditorModal').style.display = 'none';
+      if (window.Moti) window.Moti.closeModal($('buttonEditorModal'), false);
+      else $('buttonEditorModal').style.display = 'none';
       showToast('호출 버튼을 삭제했습니다.');
     } catch (e) {
       showToast(e.message);
@@ -1513,6 +1517,10 @@
 
     $('mainArea').scrollTo({ top: 0, behavior: 'smooth' });
     renderAllViews();
+    if (window.Moti) {
+      if (tabName === 'call' && role === 'pastor') window.Moti.staggerChildren($('pastorCallGrid'), '.call-btn', 24, 240);
+      else if (tabName === 'monitor') window.Moti.staggerChildren($('monitorFeedList'), '.monitor-item-card', 24, 220);
+    }
   }
 
   function selectRole(nextRole, persistRole = true) {
@@ -1527,6 +1535,7 @@
       $('screen-monitor').classList.remove('active');
       $('screen-settings').classList.remove('active');
       $('churchTitleHeader').textContent = '더하는교회호출';
+      if (window.Moti) window.Moti.staggerChildren($('screen-role'), '.role-glass-card', 60, 180);
       return;
     }
 
@@ -1822,7 +1831,8 @@
       x.classList.toggle('active', x.dataset.color === selectedColor);
     });
     $('btnEditorDangerRow').style.display = existingBtn ? 'block' : 'none';
-    $('buttonEditorModal').style.display = 'grid';
+    if (window.Moti) window.Moti.openModal($('buttonEditorModal'), 'grid');
+    else $('buttonEditorModal').style.display = 'grid';
   }
 
   async function toggleWakeLock() {
@@ -1915,7 +1925,16 @@
     });
     $('openAddButtonModalBtn').addEventListener('click', () => openButtonEditor(null));
     $('settingsAddBtnBtn').addEventListener('click', () => openButtonEditor(null));
-    $('cancelBtnEditorBtn').addEventListener('click', () => { $('buttonEditorModal').style.display = 'none'; });
+    $('cancelBtnEditorBtn').addEventListener('click', () => {
+      if (window.Moti) window.Moti.closeModal($('buttonEditorModal'), false);
+      else $('buttonEditorModal').style.display = 'none';
+    });
+    $('buttonEditorModal').addEventListener('click', (e) => {
+      if (e.target === $('buttonEditorModal')) {
+        if (window.Moti) window.Moti.closeModal($('buttonEditorModal'), false);
+        else $('buttonEditorModal').style.display = 'none';
+      }
+    });
     $('saveBtnEditorBtn').addEventListener('click', saveCustomButton);
     $('deleteEditingBtn').addEventListener('click', () => { if (editingButtonId) deleteCustomButton(editingButtonId); });
 

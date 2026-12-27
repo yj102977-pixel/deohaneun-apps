@@ -24,6 +24,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -279,30 +281,38 @@ public class PadOverlayService extends Service {
         handleParams.x = dp(10);
         handleParams.y = dp(240);
 
-        // Smooth drag vertically along right edge + tap to expand call menu over PDF!
+        // Free 2D drag anywhere on screen + Moti spring squash/rebound on press!
         box.setOnTouchListener(new View.OnTouchListener() {
-            private int startY;
-            private float touchY;
+            private int startX, startY;
+            private float touchX, touchY;
             private boolean dragged;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
+                        startX = handleParams.x;
                         startY = handleParams.y;
+                        touchX = event.getRawX();
                         touchY = event.getRawY();
                         dragged = false;
+                        v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(85).start();
                         return true;
                     case MotionEvent.ACTION_MOVE:
+                        int dx = Math.round(touchX - event.getRawX()); // END gravity -> inverted X
                         int dy = Math.round(event.getRawY() - touchY);
-                        if (Math.abs(dy) > dp(8)) dragged = true;
+                        if (Math.hypot(dx, dy) > dp(8)) dragged = true;
                         if (dragged) {
-                            handleParams.y = Math.max(dp(48), startY + dy);
+                            handleParams.x = Math.max(dp(6), startX + dx);
+                            handleParams.y = Math.max(dp(44), startY + dy);
                             try { wm.updateViewLayout(handleView, handleParams); } catch (Exception ignored) {}
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!dragged) {
+                    case MotionEvent.ACTION_CANCEL:
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                            .setInterpolator(new OvershootInterpolator(1.7f)).start();
+                        if (!dragged && event.getAction() == MotionEvent.ACTION_UP) {
                             togglePanel();
                         }
                         return true;
@@ -312,7 +322,15 @@ public class PadOverlayService extends Service {
         });
 
         handleView = box;
+        handleView.setAlpha(0f);
+        handleView.setScaleX(0.55f);
+        handleView.setScaleY(0.55f);
         wm.addView(handleView, handleParams);
+        handleView.animate()
+            .alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(420)
+            .setInterpolator(new OvershootInterpolator(1.55f))
+            .start();
     }
 
     private void togglePanel() {
@@ -450,18 +468,41 @@ public class PadOverlayService extends Service {
         });
 
         panelView = root;
+        panelView.setAlpha(0f);
+        panelView.setTranslationX(dp(72));
+        panelView.setScaleX(0.91f);
+        panelView.setScaleY(0.91f);
         wm.addView(panelView, panelParams);
         panelVisible = true;
+        panelView.animate()
+            .alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
+            .setDuration(360)
+            .setInterpolator(new OvershootInterpolator(1.25f))
+            .start();
     }
 
     private void hidePanel() {
-        if (panelView != null && wm != null) {
-            try { wm.removeView(panelView); } catch (Exception ignored) {}
-            panelView = null;
+        if (panelView == null || wm == null) {
+            panelVisible = false;
+            return;
         }
+        final View closingView = panelView;
+        panelView = null;
         buttonsGrid = null;
         panelStatusText = null;
         panelVisible = false;
+
+        closingView.animate()
+            .alpha(0f)
+            .translationX(dp(58))
+            .scaleX(0.93f)
+            .scaleY(0.93f)
+            .setDuration(180)
+            .setInterpolator(new AccelerateInterpolator(1.3f))
+            .withEndAction(() -> {
+                try { wm.removeView(closingView); } catch (Exception ignored) {}
+            })
+            .start();
     }
 
     private int colorForTile(String colorKey) {
@@ -509,8 +550,28 @@ public class PadOverlayService extends Service {
                 tile.addView(sub);
             }
 
+            tile.setOnTouchListener((v, ev) -> {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start();
+                } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(280)
+                        .setInterpolator(new OvershootInterpolator(1.6f)).start();
+                }
+                return false;
+            });
             tile.setOnClickListener(v -> sendCallAsync(b));
+            tile.setAlpha(0f);
+            tile.setTranslationY(dp(14));
+            tile.setScaleX(0.92f);
+            tile.setScaleY(0.92f);
+            int idx = buttonsGrid.getChildCount();
             buttonsGrid.addView(tile);
+            tile.animate()
+                .alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setStartDelay(Math.min(260, idx * 24L))
+                .setDuration(320)
+                .setInterpolator(new OvershootInterpolator(1.25f))
+                .start();
         }
     }
 
