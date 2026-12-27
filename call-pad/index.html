@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#062116" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="호출 패드" />
+  <title>더하는교회호출 패드 — PDF 위 플로팅 오버레이 호출기</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css?v=1" />
+</head>
+<body>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+  </div>
+
+  <!-- ==================== PASTOR 1-TIME PASSWORD GATE OVERLAY ==================== -->
+  <div id="pinGateOverlay" class="pin-gate-overlay">
+    <div class="pin-gate-card glass">
+      <div class="eyebrow">PASTOR PAD · 1-TIME SECURITY</div>
+      <h1 id="pinGateTitle">🔐 목사님용 패드 인증</h1>
+      <p id="pinGateSub" class="pin-sub">
+        일반 버전(폰)과 연동된 목사님 비밀번호를 <b>최초 1회</b> 입력하시면 이 패드에 자동 기억됩니다.
+      </p>
+
+      <div class="pin-room-pill">
+        <span>📡 연동 방 코드:</span>
+        <strong id="pinGateRoomLabel">더하는교회-7070</strong>
+        <button id="pinGateEditRoomBtn" type="button" class="mini-link-btn">변경</button>
+      </div>
+
+      <div id="pinGateRoomEditRow" class="pin-room-edit hidden">
+        <input id="pinGateRoomInput" type="text" placeholder="예: 더하는교회-7070" />
+        <button id="pinGateRoomApplyBtn" type="button" class="btn-glass-sm">적용</button>
+      </div>
+
+      <div class="pin-form">
+        <div id="pinCurrentGroup" class="field-box hidden">
+          <label for="pinCurrentInput">현재 비밀번호</label>
+          <input id="pinCurrentInput" type="password" inputmode="numeric" autocomplete="off" placeholder="현재 비밀번호 입력" />
+        </div>
+
+        <div class="field-box">
+          <label id="pinMainLabel" for="pinMainInput">목사님 비밀번호 (4자리 이상)</label>
+          <input id="pinMainInput" type="password" inputmode="numeric" autocomplete="off" placeholder="비밀번호를 입력하세요" />
+        </div>
+
+        <div id="pinConfirmGroup" class="field-box hidden">
+          <label for="pinConfirmInput">비밀번호 다시 입력 (확인)</label>
+          <input id="pinConfirmInput" type="password" inputmode="numeric" autocomplete="off" placeholder="한 번 더 입력해 주세요" />
+        </div>
+
+        <div id="pinErrorBox" class="pin-error hidden"></div>
+
+        <button id="pinSubmitBtn" class="btn-emerald-lg" type="button">인증하고 패드 열기</button>
+        <button id="pinCancelChangeBtn" class="btn-glass-sm hidden" type="button" style="width:100%;margin-top:6px;">취소</button>
+      </div>
+
+      <div class="pin-footer">
+        <a href="../call/" class="subtle-link">📱 일반 폰 버전으로</a>
+        <span>·</span>
+        <a href="../" class="subtle-link">🏠 더하는교회 앱 허브</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN PAD WORKSPACE (PDF + FLOATING OVERLAY) ==================== -->
+  <div id="padWorkspace" class="pad-workspace hidden">
+    <!-- Slim Top Pulpit Toolbar -->
+    <header id="padTopbar" class="pad-topbar glass">
+      <div class="tb-left">
+        <span class="tb-brand">🌿 호출 패드</span>
+        <label class="btn-emerald-sm file-pick-lbl" for="docFileInput">
+          📄 설교 PDF · 원고 열기
+          <input id="docFileInput" type="file" accept="application/pdf,image/*" multiple hidden />
+        </label>
+
+        <!-- Native Android System-Wide Overlay Toggle (Only shown inside DeohaneunChurchCall_Pad.apk!) -->
+        <button id="androidSysOverlayBtn" class="btn-android-overlay hidden" type="button">
+          🪟 다른 앱 위에 띄우기
+        </button>
+      </div>
+
+      <!-- PDF Controls (Visible when document loaded) -->
+      <div id="docControls" class="tb-center hidden">
+        <button id="prevPageBtn" class="icon-pill" type="button" title="이전 쪽">◀</button>
+        <span id="pageIndicator" class="page-ind">1 / 1</span>
+        <button id="nextPageBtn" class="icon-pill" type="button" title="다음 쪽">▶</button>
+        <span class="tb-sep"></span>
+        <button id="zoomOutBtn" class="icon-pill" type="button" title="축소">−</button>
+        <span id="zoomLabel" class="zoom-ind">100%</span>
+        <button id="zoomInBtn" class="icon-pill" type="button" title="확대">+</button>
+        <button id="paperToneBtn" class="icon-pill" type="button" title="강대상 눈편안 미색/야간 전환">🌓</button>
+      </div>
+
+      <div class="tb-right">
+        <button id="dockPosToggleBtn" class="btn-glass-xs" type="button" title="호출 버튼 위치 전환 (우측 / 하단)">📍 우측 버튼</button>
+        <div class="conn-chip" id="connChip">
+          <span class="live-dot" id="connDot"></span>
+          <span id="connText">연결 중...</span>
+        </div>
+        <button id="openSettingsBtn" class="icon-pill" type="button" title="방 코드 · 비밀번호 · 앱 설정">⚙️</button>
+      </div>
+    </header>
+
+    <!-- Full-Screen Pulpit Document Area -->
+    <main id="docStage" class="doc-stage">
+      <!-- Welcome / Empty Desk (before opening PDF) -->
+      <div id="emptyDesk" class="empty-desk">
+        <div class="desk-card glass">
+          <div class="eyebrow">PULPIT OVERLAY MODE · 강대상 패드</div>
+          <h2>설교원고 · 예배순서 PDF를 보면서 바로 호출하세요</h2>
+          <p class="desk-desc">
+            앱을 왔다갔다 할 필요 없이, 설교 PDF나 원고 이미지를 여기서 바로 읽으면서
+            <b>우측(또는 하단)의 초록색 [🌿 호출] 버튼</b>만 눌러 에어컨·물·조명·마이크 볼륨을 즉시 호출할 수 있습니다.
+            목사님 폰에서 수정한 호출 버튼도 실시간으로 똑같이 동기화됩니다.
+          </p>
+
+          <div class="desk-actions">
+            <label class="btn-emerald-lg file-pick-lbl" for="docFileInput">
+              📄 설교원고 PDF / 사진 열기
+            </label>
+            <button id="openQuickCallDirectBtn" class="btn-glass-lg" type="button">
+              🌿 지금 호출 메뉴 열어보기
+            </button>
+          </div>
+
+          <div class="desk-platform-box">
+            <div class="dp-col">
+              <div class="dp-title">🤖 갤럭시 탭 (안드로이드 패드) — 타 앱 위 진짜 오버레이</div>
+              <p>삼성노트·PDF 앱·성경 앱 등 <b>다른 앱 화면 위</b>에 호출 버튼을 띄우려면 전용 안드로이드 패드 앱을 설치하세요.</p>
+              <a class="btn-android-dl" href="https://github.com/yj102977-pixel/deohaneun-apps/releases/download/pad-v1.0.0/DeohaneunChurchCall_Pad.apk" target="_blank" rel="noopener">
+                🤖 패드 전용 오버레이 앱(.apk) 다운로드
+              </a>
+            </div>
+            <div class="dp-col">
+              <div class="dp-title">🍎 아이패드 (iPadOS) 사용 팁</div>
+              <p>1) 위 <b>[📄 설교 PDF 열기]</b>로 원고를 열면 앱 전환 없이 우측 버튼으로 바로 호출<br/>2) 굿노트 사용 시 사파리 <b>홈 화면에 추가</b> 후 <b>Slide Over(우측 스와이프)</b>로 띄워 사용</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Rendered PDF / Image Pages Canvas Host -->
+      <div id="docViewerWrap" class="doc-viewer-wrap hidden">
+        <div id="docPagesContainer" class="doc-pages-container"></div>
+      </div>
+
+      <!-- Slide-Over Narrow Mode Dock (Auto-shown when Pad width <= 430px, e.g. iPad Slide Over!) -->
+      <div id="slideOverStrip" class="slideover-strip hidden">
+        <div class="so-header">
+          <div>
+            <div class="eyebrow">SLIDE OVER · 빠른 호출</div>
+            <h3>🌿 목사님 호출 패드</h3>
+          </div>
+          <span id="soStaffBadge" class="mini-pill">직원 연결 중</span>
+        </div>
+        <div id="soActiveBanner" class="active-calls-mini"></div>
+        <div id="soButtonsGrid" class="overlay-btn-grid"></div>
+        <div class="quick-msg-bar">
+          <input id="soQuickInput" type="text" placeholder="직접 메시지 입력 후 호출..." />
+          <button id="soQuickSendBtn" class="btn-emerald-sm" type="button">호출</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== FLOATING OVERLAY HANDLE (RIGHT EDGE OR BOTTOM BAR) ==================== -->
+    <div id="floatingHandleWrap" class="floating-handle-wrap pos-right">
+      <button id="floatingCallHandle" class="floating-call-handle" type="button" aria-expanded="false">
+        <span class="fh-glow"></span>
+        <span class="fh-icon">🌿</span>
+        <span class="fh-label">호출</span>
+        <span id="fhStatusPill" class="fh-status-pill hidden"></span>
+      </button>
+    </div>
+
+    <!-- ==================== FLOATING OVERLAY CALL DRAWER (OPENS OVER PDF!) ==================== -->
+    <div id="overlayScrim" class="overlay-scrim hidden"></div>
+    <aside id="overlayDrawer" class="overlay-drawer glass pos-right hidden" role="dialog" aria-label="목사님 호출 오버레이">
+      <div class="od-header">
+        <div>
+          <div class="eyebrow">LIVE SYNCED · 폰과 실시간 연동</div>
+          <div class="od-title-row">
+            <h3>🌿 목사님 호출</h3>
+            <span id="odStaffCount" class="mini-pill">직원 대기 중</span>
+          </div>
+        </div>
+        <div class="od-head-actions">
+          <button id="odToggleEditBtn" class="btn-glass-xs" type="button">✎ 편집</button>
+          <button id="odAddBtn" class="btn-emerald-xs" type="button">＋ 추가</button>
+          <button id="odCloseBtn" class="icon-pill" type="button" aria-label="닫기">✕</button>
+        </div>
+      </div>
+
+      <!-- Active Calls Live Feedback (Waiting / Staff Acknowledged) -->
+      <div id="odActiveCalls" class="active-calls-mini"></div>
+
+      <!-- Synced Pastor Buttons Grid (100% synced with Phone /call/!) -->
+      <div id="odButtonsGrid" class="overlay-btn-grid"></div>
+
+      <!-- Quick Direct Text Call -->
+      <div class="od-quick-box">
+        <div class="od-quick-top">
+          <span>💬 직접 입력 호출</span>
+          <label class="urgent-chk">
+            <input id="odUrgentCheck" type="checkbox" />
+            <span>🚨 긴급</span>
+          </label>
+        </div>
+        <div class="quick-msg-bar">
+          <input id="odQuickInput" type="text" placeholder="예: 본당 23도로 낮춰주세요 / 물 한 잔 더" />
+          <button id="odQuickSendBtn" class="btn-emerald-sm" type="button">호출</button>
+        </div>
+      </div>
+
+      <div class="od-footer">
+        <label class="auto-close-lbl">
+          <input id="autoCollapseCheck" type="checkbox" checked />
+          <span>호출 후 자동으로 원고 화면으로 돌아가기</span>
+        </label>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== MODAL: ADD / EDIT BUTTON (SYNCS TO PHONE!) ==================== -->
+  <div id="btnEditorModal" class="modal-backdrop hidden">
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h3 id="btnEdTitle">새 호출 버튼 추가 (폰과 자동 연동)</h3>
+        <button id="closeBtnEdBtn" class="icon-pill" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-box">
+          <label>아이콘</label>
+          <div id="emojiGrid" class="emoji-grid"></div>
+        </div>
+        <div class="field-box">
+          <label for="edBtnLabel">호출 버튼 이름</label>
+          <input id="edBtnLabel" type="text" maxlength="20" placeholder="예: 따뜻한 차, 에어컨 약하게" />
+        </div>
+        <div class="field-box">
+          <label for="edBtnSub">세부 설명 (선택)</label>
+          <input id="edBtnSub" type="text" maxlength="36" placeholder="예: 강대상으로 가져다 주세요" />
+        </div>
+        <div class="field-box">
+          <label>색상</label>
+          <div id="colorRow" class="color-row">
+            <button class="c-dot c-mint active" data-color="mint" type="button"></button>
+            <button class="c-dot c-cyan" data-color="cyan" type="button"></button>
+            <button class="c-dot c-blue" data-color="blue" type="button"></button>
+            <button class="c-dot c-amber" data-color="amber" type="button"></button>
+            <button class="c-dot c-violet" data-color="violet" type="button"></button>
+            <button class="c-dot c-rose" data-color="rose" type="button"></button>
+          </div>
+        </div>
+        <label class="urgent-chk" style="margin-top:4px;">
+          <input id="edBtnUrgent" type="checkbox" />
+          <span>🚨 긴급 호출로 설정 (직원 폰 3연타 경고음)</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button id="deleteBtnEdBtn" class="btn-danger-sm hidden" type="button">삭제</button>
+        <button id="cancelBtnEdBtn" class="btn-glass-sm" type="button">취소</button>
+        <button id="saveBtnEdBtn" class="btn-emerald-sm" type="button">저장 (폰·패드 동기화)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PAD SETTINGS (ROOM CODE & PASSWORD) ==================== -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h3>⚙️ 패드 연동 · 비밀번호 설정</h3>
+        <button id="closeSettingsBtn" class="icon-pill" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-box">
+          <label for="setRoomInput">교회 실시간 방 코드 (일반 폰 버전과 동일하게 입력)</label>
+          <div class="quick-msg-bar">
+            <input id="setRoomInput" type="text" placeholder="더하는교회-7070" />
+            <button id="saveRoomBtn" class="btn-emerald-sm" type="button">적용</button>
+          </div>
+        </div>
+
+        <div class="field-box">
+          <label>호출 버튼 위치</label>
+          <div class="two-btn-row">
+            <button id="setPosRightBtn" class="btn-glass-sm" type="button">▶ 우측 가장자리 플로팅</button>
+            <button id="setPosBottomBtn" class="btn-glass-sm" type="button">▼ 하단 중앙 플로팅</button>
+          </div>
+        </div>
+
+        <div class="field-box">
+          <label>목사님용 비밀번호 (폰 · 패드 공통 연동)</label>
+          <button id="openChangePinBtn" class="btn-glass-sm" type="button" style="width:100%;">🔐 목사님 비밀번호 변경하기</button>
+        </div>
+
+        <div class="field-box">
+          <label>연동 상태</label>
+          <div id="setStatusBox" class="status-box">확인 중...</div>
+        </div>
+
+        <div class="two-btn-row">
+          <a href="../call/" class="btn-glass-sm" style="text-align:center;">📱 일반 폰 버전</a>
+          <a href="../" class="btn-glass-sm" style="text-align:center;">🏠 앱 허브</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Mozilla PDF.js for crisp in-browser sermon PDF rendering (falls back to native embed if offline) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="./app.js?v=1"></script>
+</body>
+</html>

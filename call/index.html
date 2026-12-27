@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
 </head>
 <body>
   <!-- Emerald Sanctuary Liquid Glass Aurora Backdrop -->
@@ -245,11 +245,14 @@
         </div>
 
         <div class="glass-card" id="pastorCustomizeSettingsCard">
-          <div class="eyebrow">CUSTOM BUTTONS</div>
-          <h3 class="settings-heading">🌿 목사님 호출 버튼 관리</h3>
+          <div class="eyebrow">CUSTOM BUTTONS &amp; SECURITY</div>
+          <h3 class="settings-heading">🌿 목사님 호출 버튼 · 비밀번호 관리</h3>
           <div class="share-invite-grid">
             <button class="primary-glass-btn" id="settingsAddBtnBtn" type="button">＋ 새 호출 버튼 추가</button>
             <button class="secondary-glass-btn" id="settingsResetBtnsBtn" type="button">기본 10개 복원</button>
+          </div>
+          <div style="margin-top:9px;">
+            <button class="secondary-glass-btn" id="settingsChangePastorPinBtn" type="button" style="width:100%;">🔐 목사님용 비밀번호 변경</button>
           </div>
         </div>
 
@@ -362,6 +365,41 @@
       </div>
     </div>
 
+    <!-- ==================== MODAL: PASTOR 1-TIME PASSWORD GATE ==================== -->
+    <div class="modal-backdrop" id="pastorPinModal" style="display:none; z-index:260;">
+      <div class="modal-glass-sheet">
+        <div class="eyebrow">PASTOR SECURITY · 1-TIME AUTH</div>
+        <h3 class="modal-title" id="pastorPinModalTitle">🔐 목사님용 비밀번호 입력</h3>
+        <p class="small-muted" id="pastorPinModalSub" style="margin:0 0 12px;">
+          최초 1회만 입력하시면 이 기기에 자동 기억됩니다.
+        </p>
+
+        <div class="form-stack">
+          <label class="field-group" id="pastorPinCurrentWrap" style="display:none;">
+            <span>현재 비밀번호</span>
+            <input class="glass-input" id="pastorPinCurrentInput" type="password" inputmode="numeric" autocomplete="off" placeholder="현재 설정된 비밀번호 입력" />
+          </label>
+
+          <label class="field-group">
+            <span id="pastorPinMainLabel">비밀번호 (4자리 이상)</span>
+            <input class="glass-input" id="pastorPinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="예: 4자리 이상 숫자 또는 암호" />
+          </label>
+
+          <label class="field-group" id="pastorPinConfirmWrap" style="display:none;">
+            <span>비밀번호 다시 입력 (확인)</span>
+            <input class="glass-input" id="pastorPinConfirmInput" type="password" inputmode="numeric" autocomplete="off" placeholder="비밀번호를 한 번 더 입력하세요" />
+          </label>
+
+          <div id="pastorPinError" style="display:none; color:#fda4af; font-size:12.5px; font-weight:700; padding:6px 10px; border-radius:10px; background:rgba(244,63,94,0.16); border:1px solid rgba(251,113,133,0.4);"></div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:14px;">
+          <button class="secondary-glass-btn" id="cancelPastorPinBtn" type="button">취소</button>
+          <button class="primary-glass-btn" id="submitPastorPinBtn" type="button">확인</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Staff Full-Screen Incoming Call Flash Overlay -->
     <div class="flash-overlay" id="flashOverlay" aria-hidden="true"></div>
 
@@ -369,6 +407,6 @@
     <div class="glass-toast" id="glassToast"></div>
   </div>
 
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

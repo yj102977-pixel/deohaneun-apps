@@ -1,0 +1,1077 @@
+/**
+ * 더하는교회호출 패드 (ChurchCall Pad Overlay Edition)
+ * - Independent Pad app synced 100% live with standard /call/ via Cloudflare ChurchCallRoom
+ * - 1-Time Pastor Password Gate (shared across Phone + Pad + Android Pad APK)
+ * - Built-in Sermon PDF / Image Reader with Draggable Right/Bottom Floating Call Overlay
+ * - Bridges to Native Android Pad Overlay Service when running inside DeohaneunChurchCall_Pad.apk
+ */
+(function () {
+  'use strict';
+
+  const WORKER_HTTP = 'https://churchcall-push.yj102977.workers.dev';
+  const WORKER_WS   = 'wss://churchcall-push.yj102977.workers.dev';
+  const DEFAULT_ROOM_CODE = '더하는교회-7070';
+
+  const EMOJIS = [
+    '❄️', '🌬️', '💧', '☕', '🍵', '💡',
+    '🔊', '🔉', '🎤', '🔥', '📺', '🚪',
+    '🙏', '📖', '🎵', '🔔', '🚗', '📞'
+  ];
+
+  const DEFAULT_BUTTONS = [
+    { id: 'btn-ac-on', label: '에어컨 켜기', subtitle: '냉방 가동 · 온도 낮춤', emoji: '❄️', color: 'cyan', isUrgent: false, sortOrder: 0 },
+    { id: 'btn-ac-off', label: '에어컨 끄기', subtitle: '냉방 종료 · 추움', emoji: '🌬️', color: 'blue', isUrgent: false, sortOrder: 1 },
+    { id: 'btn-water', label: '물 부탁해요', subtitle: '생수 · 따뜻한 물', emoji: '💧', color: 'mint', isUrgent: false, sortOrder: 2 },
+    { id: 'btn-light', label: '조명 조절', subtitle: '본당 · 강대상 조명', emoji: '💡', color: 'amber', isUrgent: false, sortOrder: 3 },
+    { id: 'btn-mic-up', label: '마이크 볼륨 업', subtitle: '마이크 소리 크게 · 방송실', emoji: '🔊', color: 'violet', isUrgent: true, sortOrder: 4 },
+    { id: 'btn-mic-down', label: '마이크 볼륨 다운', subtitle: '마이크 소리 작게 · 하울링 방지', emoji: '🔉', color: 'violet', isUrgent: true, sortOrder: 5 },
+    { id: 'btn-mic', label: '마이크 확인', subtitle: '음향 · 잡음/배터리 체크', emoji: '🎤', color: 'blue', isUrgent: true, sortOrder: 6 },
+    { id: 'btn-heater', label: '히터 켜기', subtitle: '난방 가동 · 따뜻하게', emoji: '🔥', color: 'rose', isUrgent: false, sortOrder: 7 },
+    { id: 'btn-slide', label: '화면·자막 확인', subtitle: '프로젝터 · 방송실', emoji: '📺', color: 'mint', isUrgent: false, sortOrder: 8 },
+    { id: 'btn-visit', label: '잠깐 들어와 주세요', subtitle: '목사실 · 긴급 논의', emoji: '🚪', color: 'rose', isUrgent: true, sortOrder: 9 }
+  ];
+
+  const $ = (id) => document.getElementById(id);
+
+  // ========================================================================
+  // State
+  // ========================================================================
+  const state = {
+    roomCode: safeGet('churchcall_room_code') || DEFAULT_ROOM_CODE,
+    deviceId: safeGet('churchcall_pad_device_id') || '',
+    unlocked: false,
+    pinMode: 'verify', // 'setup' | 'verify' | 'change'
+    dockPos: safeGet('churchcall_pad_dock_pos') || 'right', // 'right' | 'bottom'
+    drawerOpen: false,
+    editMode: false,
+    autoCollapse: safeGet('churchcall_pad_autoclose') !== 'off',
+
+    buttons: loadCachedButtons(),
+    alerts: [],
+    connectedStaffCount: 0,
+    pushSubscribers: 0,
+    rev: -1,
+
+    // WebSocket
+    ws: null,
+    wsConnected: false,
+    wsPingTimer: null,
+    wsReconnectTimer: null,
+    pollTimer: null,
+
+    // PDF / Sermon Document Viewer
+    pdfDoc: null,
+    docType: null, // 'pdf' | 'images' | 'embed'
+    docImages: [],
+    docEmbedUrl: '',
+    currentPage: 1,
+    totalPages: 0,
+    zoom: 1.0,
+    paperTone: 'normal', // 'normal' | 'sepia' | 'night'
+
+    // Button Editor
+    editingBtnId: null,
+    edEmoji: '☕',
+    edColor: 'mint'
+  };
+
+  if (!state.deviceId) {
+    state.deviceId = 'pad-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    safeSet('churchcall_pad_device_id', state.deviceId);
+  }
+
+  // ========================================================================
+  // Helpers (EXACT SAME roomKey & SHA-256 formula as standard /call/!)
+  // ========================================================================
+  function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function loadCachedButtons() {
+    try {
+      const raw = safeGet('churchcall_buttons_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      }
+    } catch (_) {}
+    return DEFAULT_BUTTONS.map((b) => ({ ...b }));
+  }
+
+  function saveCachedButtons() {
+    safeSet('churchcall_buttons_v2', JSON.stringify(state.buttons));
+  }
+
+  function deriveRoomKey(code) {
+    const clean = (code || DEFAULT_ROOM_CODE).trim().toLowerCase();
+    let h1 = 2166136261 >>> 0;
+    let h2 = 33554467 >>> 0;
+    for (let i = 0; i < clean.length; i++) {
+      const c = clean.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ (c + i * 31), 2246822519) >>> 0;
+    }
+    return `churchcall-${h1.toString(36)}${h2.toString(36)}`;
+  }
+
+  function sha256FallbackHex(text) {
+    const bytes = new TextEncoder().encode(text);
+    const K = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ];
+    let H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const bitLen = bytes.length * 8;
+    const padLen = ((bytes.length + 9 + 63) & ~63);
+    const buf = new Uint8Array(padLen);
+    buf.set(bytes);
+    buf[bytes.length] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(padLen - 4, bitLen >>> 0, false);
+    const W = new Uint32Array(64);
+    for (let off = 0; off < padLen; off += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = ((W[i-15] >>> 7) | (W[i-15] << 25)) ^ ((W[i-15] >>> 18) | (W[i-15] << 14)) ^ (W[i-15] >>> 3);
+        const s1 = ((W[i-2] >>> 17) | (W[i-2] << 15)) ^ ((W[i-2] >>> 19) | (W[i-2] << 13)) ^ (W[i-2] >>> 10);
+        W[i] = (W[i-16] + s0 + W[i-7] + s1) >>> 0;
+      }
+      let [a,b,c,d,e,f,g,h] = H;
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ ((~e) & g);
+        const t1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H = [(H[0]+a)>>>0,(H[1]+b)>>>0,(H[2]+c)>>>0,(H[3]+d)>>>0,(H[4]+e)>>>0,(H[5]+f)>>>0,(H[6]+g)>>>0,(H[7]+h)>>>0];
+    }
+    return H.map((v) => v.toString(16).padStart(8, '0')).join('');
+  }
+
+  async function hashPastorPin(roomKey, pin) {
+    const raw = `deohaneun-pastor:${roomKey}:${String(pin || '').trim()}`;
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      try {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      } catch (_) {}
+    }
+    return sha256FallbackHex(raw);
+  }
+
+  function showToast(msg, ms = 2500) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+
+  function getUnlockKey(roomKey) {
+    return `churchcall_pastor_unlock_${roomKey}`;
+  }
+
+  function syncAndroidPadBridge() {
+    if (window.ChurchCallPadAndroid) {
+      try {
+        window.ChurchCallPadAndroid.syncConfig(
+          deriveRoomKey(state.roomCode),
+          state.roomCode,
+          state.unlocked ? '1' : '0'
+        );
+        updateAndroidOverlayBtnUI();
+      } catch (_) {}
+    }
+  }
+
+  function updateAndroidOverlayBtnUI() {
+    const btn = $('androidSysOverlayBtn');
+    if (!btn || !window.ChurchCallPadAndroid) return;
+    btn.classList.remove('hidden');
+    try {
+      const running = Boolean(window.ChurchCallPadAndroid.isOverlayRunning());
+      btn.classList.toggle('active', running);
+      btn.textContent = running ? '🟢 다른 앱 위 오버레이 실행 중 (끄기)' : '🪟 다른 앱 위에 오버레이 띄우기';
+    } catch (_) {}
+  }
+
+  // ========================================================================
+  // Pastor 1-Time Password Gate (Identical to standard /call/!)
+  // ========================================================================
+  function setPinError(msg) {
+    const el = $('pinErrorBox');
+    if (!msg) { el.classList.add('hidden'); el.textContent = ''; }
+    else { el.classList.remove('hidden'); el.textContent = msg; }
+  }
+
+  function showPinGate(mode) {
+    state.pinMode = mode;
+    setPinError('');
+    $('pinGateRoomLabel').textContent = state.roomCode;
+    $('pinGateRoomInput').value = state.roomCode;
+    $('pinCurrentInput').value = '';
+    $('pinMainInput').value = '';
+    $('pinConfirmInput').value = '';
+
+    if (mode === 'setup') {
+      $('pinGateTitle').textContent = '🔐 목사님 비밀번호 최초 설정';
+      $('pinGateSub').textContent = '처음 한 번만 설정해 두시면 목사님 폰과 패드에서 최초 1회 입력만으로 자동 로그인됩니다.';
+      $('pinMainLabel').textContent = '새 비밀번호 (4자리 이상)';
+      $('pinCurrentGroup').classList.add('hidden');
+      $('pinConfirmGroup').classList.remove('hidden');
+      $('pinSubmitBtn').textContent = '비밀번호 설정하고 패드 시작';
+      $('pinCancelChangeBtn').classList.add('hidden');
+    } else if (mode === 'change') {
+      $('pinGateTitle').textContent = '🔐 목사님 비밀번호 변경';
+      $('pinGateSub').textContent = '비밀번호를 변경하면 폰과 다른 기기에서 새 비밀번호로 1회 다시 인증합니다.';
+      $('pinMainLabel').textContent = '새 비밀번호 (4자리 이상)';
+      $('pinCurrentGroup').classList.remove('hidden');
+      $('pinConfirmGroup').classList.remove('hidden');
+      $('pinSubmitBtn').textContent = '비밀번호 변경하기';
+      $('pinCancelChangeBtn').classList.remove('hidden');
+    } else {
+      $('pinGateTitle').textContent = '🔐 목사님 패드 인증 (최초 1회)';
+      $('pinGateSub').textContent = '목사님이 설정하신 비밀번호를 한 번만 입력하시면 이 패드에 자동 기억됩니다.';
+      $('pinMainLabel').textContent = '목사님 비밀번호';
+      $('pinCurrentGroup').classList.add('hidden');
+      $('pinConfirmGroup').classList.add('hidden');
+      $('pinSubmitBtn').textContent = '인증하고 패드 열기';
+      $('pinCancelChangeBtn').classList.add('hidden');
+    }
+
+    $('pinGateOverlay').classList.remove('hidden');
+    if (mode !== 'change') $('padWorkspace').classList.add('hidden');
+    setTimeout(() => (mode === 'change' ? $('pinCurrentInput') : $('pinMainInput'))?.focus(), 80);
+  }
+
+  function enterUnlockedPad() {
+    state.unlocked = true;
+    $('pinGateOverlay').classList.add('hidden');
+    $('padWorkspace').classList.remove('hidden');
+    applyDockPosition();
+    updateResponsiveLayout();
+    renderAllCallViews();
+    connectRealtime();
+    syncAndroidPadBridge();
+  }
+
+  async function checkPastorAuthAndBoot() {
+    const roomKey = deriveRoomKey(state.roomCode);
+    const localVer = Number(safeGet(getUnlockKey(roomKey)) || 0);
+    try {
+      const res = await fetch(`${WORKER_HTTP}/room/pastor-auth/status?roomKey=${encodeURIComponent(roomKey)}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('status_err');
+      const data = await res.json();
+      if (data && data.hasPin) {
+        if (localVer > 0 && localVer === Number(data.pinVersion || 0)) {
+          enterUnlockedPad();
+          return;
+        }
+        showPinGate('verify');
+        return;
+      }
+      showPinGate('setup');
+    } catch (_) {
+      if (localVer > 0) enterUnlockedPad();
+      else showPinGate('verify');
+    }
+  }
+
+  async function submitPinForm() {
+    const roomKey = deriveRoomKey(state.roomCode);
+    const pin = ($('pinMainInput').value || '').trim();
+    const confirmPin = ($('pinConfirmInput').value || '').trim();
+    const currPin = ($('pinCurrentInput').value || '').trim();
+    setPinError('');
+
+    if (pin.length < 4) {
+      setPinError('비밀번호는 4자리 이상 입력해 주세요.');
+      return;
+    }
+
+    const btn = $('pinSubmitBtn');
+    btn.disabled = true;
+
+    try {
+      if (state.pinMode === 'setup') {
+        if (pin !== confirmPin) { setPinError('두 비밀번호가 서로 다릅니다.'); return; }
+        const pinHash = await hashPastorPin(roomKey, pin);
+        const res = await fetch(`${WORKER_HTTP}/room/pastor-auth/setup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomKey, pinHash })
+        });
+        const data = await res.json();
+        if (res.status === 409) {
+          showPinGate('verify');
+          setPinError('이미 설정된 비밀번호가 있습니다. 설정된 비밀번호를 입력해 주세요.');
+          return;
+        }
+        if (!res.ok || !data.ok) throw new Error('setup_fail');
+        safeSet(getUnlockKey(roomKey), String(data.pinVersion || 1));
+        enterUnlockedPad();
+        showToast('🔐 목사님 비밀번호가 설정되었습니다! (폰과 패드 자동 연동)');
+        return;
+      }
+
+      if (state.pinMode === 'change') {
+        if (!currPin) { setPinError('현재 비밀번호를 입력해 주세요.'); return; }
+        if (pin !== confirmPin) { setPinError('새 비밀번호 확인이 일치하지 않습니다.'); return; }
+        const [currentPinHash, newPinHash] = await Promise.all([
+          hashPastorPin(roomKey, currPin),
+          hashPastorPin(roomKey, pin)
+        ]);
+        const res = await fetch(`${WORKER_HTTP}/room/pastor-auth/change`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomKey, currentPinHash, newPinHash })
+        });
+        const data = await res.json();
+        if (res.status === 403 || data.error === 'wrong_current_pin') {
+          setPinError('현재 비밀번호가 일치하지 않습니다.');
+          return;
+        }
+        if (!res.ok || !data.ok) throw new Error('change_fail');
+        safeSet(getUnlockKey(roomKey), String(data.pinVersion || 1));
+        $('pinGateOverlay').classList.add('hidden');
+        showToast('🔐 비밀번호를 변경했습니다!');
+        return;
+      }
+
+      // verify
+      const pinHash = await hashPastorPin(roomKey, pin);
+      const res = await fetch(`${WORKER_HTTP}/room/pastor-auth/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomKey, pinHash })
+      });
+      const data = await res.json();
+      if (!data.hasPin) { showPinGate('setup'); return; }
+      if (!data.valid) { setPinError('비밀번호가 일치하지 않습니다.'); return; }
+      safeSet(getUnlockKey(roomKey), String(data.pinVersion || 1));
+      enterUnlockedPad();
+      showToast('🔐 인증 완료! 다음부터는 바로 열립니다.');
+    } catch (_) {
+      setPinError('서버 연결에 실패했습니다. Wi-Fi 또는 데이터를 확인해 주세요.');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ========================================================================
+  // Real-Time Sync with Standard /call/ (Cloudflare ChurchCallRoom)
+  // ========================================================================
+  function disconnectRealtime() {
+    clearInterval(state.wsPingTimer); state.wsPingTimer = null;
+    clearInterval(state.pollTimer); state.pollTimer = null;
+    clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null;
+    if (state.ws) {
+      try { state.ws.onclose = null; state.ws.onerror = null; state.ws.close(); } catch (_) {}
+      state.ws = null;
+    }
+    state.wsConnected = false;
+  }
+
+  function connectRealtime() {
+    disconnectRealtime();
+    if (!state.unlocked) return;
+    const roomKey = deriveRoomKey(state.roomCode);
+
+    pollRoomState();
+
+    try {
+      const ws = new WebSocket(`${WORKER_WS}/ws?roomKey=${encodeURIComponent(roomKey)}&role=pastor&deviceId=${encodeURIComponent(state.deviceId)}&name=${encodeURIComponent('목사님 패드')}`);
+      state.ws = ws;
+
+      ws.onopen = () => {
+        state.wsConnected = true;
+        updateConnectionUI();
+        state.wsPingTimer = setInterval(() => {
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            try { state.ws.send('ping'); } catch (_) {}
+          }
+        }, 24000);
+      };
+
+      ws.onmessage = (ev) => {
+        if (ev.data === 'pong') return;
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg && msg.type === 'state') applyRoomSnapshot(msg);
+        } catch (_) {}
+      };
+
+      ws.onclose = () => {
+        state.wsConnected = false;
+        clearInterval(state.wsPingTimer);
+        updateConnectionUI();
+        state.wsReconnectTimer = setTimeout(() => connectRealtime(), 2800);
+      };
+
+      ws.onerror = () => { try { ws.close(); } catch (_) {} };
+    } catch (_) {}
+
+    state.pollTimer = setInterval(() => {
+      if (!state.wsConnected) pollRoomState();
+    }, 3000);
+  }
+
+  async function pollRoomState() {
+    const roomKey = deriveRoomKey(state.roomCode);
+    try {
+      const res = await fetch(`${WORKER_HTTP}/room/state?roomKey=${encodeURIComponent(roomKey)}&role=pastor&deviceId=${encodeURIComponent(state.deviceId)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.ok) applyRoomSnapshot(data);
+    } catch (_) {}
+  }
+
+  function applyRoomSnapshot(snap) {
+    if (!snap) return;
+    const prevAckIds = new Set(state.alerts.filter((a) => a.status === 'acknowledged').map((a) => a.id));
+
+    if (typeof snap.rev === 'number') state.rev = snap.rev;
+    if (Array.isArray(snap.buttons) && snap.buttons.length > 0) {
+      state.buttons = snap.buttons;
+      saveCachedButtons();
+    }
+    if (Array.isArray(snap.alerts)) {
+      state.alerts = snap.alerts;
+    }
+    if (typeof snap.connectedStaffCount === 'number') state.connectedStaffCount = snap.connectedStaffCount;
+    if (typeof snap.pushSubscribers === 'number') state.pushSubscribers = snap.pushSubscribers;
+
+    // Enforce remote Pastor PIN rotation if changed on Phone
+    if (state.unlocked && snap.hasPastorPin && Number(snap.pinVersion || 0) > 0) {
+      const roomKey = deriveRoomKey(state.roomCode);
+      const localVer = Number(safeGet(getUnlockKey(roomKey)) || 0);
+      if (localVer !== Number(snap.pinVersion)) {
+        state.unlocked = false;
+        showPinGate('verify');
+        return;
+      }
+    }
+
+    // Celebrate when Staff acknowledges a waiting call!
+    const newlyAcked = state.alerts.find((a) => a.status === 'acknowledged' && !prevAckIds.has(a.id));
+    if (newlyAcked) {
+      showToast(`✋ ${newlyAcked.responderName || '직원'}님이 [${newlyAcked.title}] 확인했어요!`, 3200);
+    }
+
+    updateConnectionUI();
+    renderAllCallViews();
+  }
+
+  async function sendCall(btnObj, customNote = '') {
+    const roomKey = deriveRoomKey(state.roomCode);
+    const alert = {
+      id: 'call-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      buttonID: btnObj.id || null,
+      title: btnObj.label || btnObj.title || '목사님 호출',
+      subtitle: btnObj.subtitle || '',
+      emoji: btnObj.emoji || '🔔',
+      color: btnObj.color || 'mint',
+      isUrgent: Boolean(btnObj.isUrgent),
+      senderName: '목사님',
+      note: customNote || '',
+      createdAt: new Date().toISOString(),
+      status: 'waiting',
+      responderName: null,
+      acknowledgedAt: null,
+      completedAt: null
+    };
+
+    try {
+      const res = await fetch(`${WORKER_HTTP}/room/call`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomKey,
+          alert,
+          pushTitle: `${alert.isUrgent ? '🚨 [긴급] ' : ''}더하는교회호출 · ${alert.emoji} ${alert.title}`,
+          pushBody: `목사님 호출${alert.note ? ' — ' + alert.note : (alert.subtitle ? ' (' + alert.subtitle + ')' : '')}`
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error('send_err');
+      applyRoomSnapshot(data);
+      if (navigator.vibrate) navigator.vibrate(40);
+      showToast(`${alert.emoji} [${alert.title}] 호출 전송 완료!`);
+
+      if (state.autoCollapse && state.drawerOpen) {
+        setTimeout(() => setDrawerOpen(false), 380);
+      }
+    } catch (_) {
+      showToast('호출 전송 실패 — 네트워크를 확인해 주세요.');
+    }
+  }
+
+  async function cancelCall(callID) {
+    const roomKey = deriveRoomKey(state.roomCode);
+    try {
+      const res = await fetch(`${WORKER_HTTP}/room/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomKey, callID, action: 'cancel', responderName: '목사님 패드', at: new Date().toISOString() })
+      });
+      const data = await res.json();
+      if (data && data.ok) applyRoomSnapshot(data);
+      showToast('호출을 취소했습니다.');
+    } catch (_) {}
+  }
+
+  async function syncButtonsToServer() {
+    const roomKey = deriveRoomKey(state.roomCode);
+    saveCachedButtons();
+    renderAllCallViews();
+    try {
+      const res = await fetch(`${WORKER_HTTP}/room/buttons`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomKey, buttons: state.buttons })
+      });
+      const data = await res.json();
+      if (data && data.ok) applyRoomSnapshot(data);
+    } catch (_) {}
+  }
+
+  // ========================================================================
+  // UI Rendering (Overlay Drawer + Floating Handle + Slide Over Strip)
+  // ========================================================================
+  function updateConnectionUI() {
+    const dot = $('connDot');
+    const txt = $('connText');
+    const staffLabel = state.connectedStaffCount > 0
+      ? `직원 ${state.connectedStaffCount}명 접속`
+      : (state.pushSubscribers > 0 ? `푸시 ${state.pushSubscribers}대 대기` : `방 ${state.roomCode}`);
+    if (dot) dot.className = 'live-dot ' + (state.wsConnected ? 'online' : '');
+    if (txt) txt.textContent = state.wsConnected ? staffLabel : '연결 확인 중...';
+    if ($('odStaffCount')) $('odStaffCount').textContent = staffLabel;
+    if ($('soStaffBadge')) $('soStaffBadge').textContent = staffLabel;
+
+    const statusBox = $('setStatusBox');
+    if (statusBox) {
+      statusBox.innerHTML =
+        `• 방 코드: <b>${escapeHtml(state.roomCode)}</b> (폰과 동일 채널)<br/>` +
+        `• 실시간 연결: <b>${state.wsConnected ? '🟢 Cloudflare 초고속 연결됨' : '🟡 자동 동기화 중'}</b><br/>` +
+        `• 직원 연결: <b>실시간 ${state.connectedStaffCount}명 · 잠금푸시 ${state.pushSubscribers}대</b><br/>` +
+        `• 동기화된 호출 버튼: <b>${state.buttons.length}개</b>`;
+    }
+  }
+
+  function renderActiveCallsInto(host) {
+    if (!host) return;
+    const active = (state.alerts || []).filter((a) => a.status === 'waiting' || a.status === 'acknowledged').slice(0, 3);
+    if (!active.length) {
+      host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = active.map((a) => {
+      const isAck = a.status === 'acknowledged';
+      const stText = isAck ? `✋ ${escapeHtml(a.responderName || '직원')} 확인 중` : '⏳ 직원 확인 대기';
+      return `
+        <div class="ac-item ${isAck ? 'acked' : ''}">
+          <span>${escapeHtml(a.emoji)} <b>${escapeHtml(a.title)}</b> · ${stText}</span>
+          <button type="button" class="ac-cancel-btn" data-cancel-call="${escapeHtml(a.id)}">취소</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderButtonsInto(host) {
+    if (!host) return;
+    host.innerHTML = state.buttons.map((b) => `
+      <button type="button" class="call-tile c-${escapeHtml(b.color || 'mint')}" data-btn-id="${escapeHtml(b.id)}">
+        ${state.editMode ? '<span class="ct-edit-badge">✎ 수정</span>' : (b.isUrgent ? '<span class="ct-urgent">🚨</span>' : '')}
+        <span class="ct-emo">${escapeHtml(b.emoji || '🔔')}</span>
+        <span class="ct-label">${escapeHtml(b.label)}</span>
+        ${b.subtitle ? `<span class="ct-sub">${escapeHtml(b.subtitle)}</span>` : ''}
+      </button>
+    `).join('');
+  }
+
+  function renderAllCallViews() {
+    renderActiveCallsInto($('odActiveCalls'));
+    renderActiveCallsInto($('soActiveBanner'));
+    renderButtonsInto($('odButtonsGrid'));
+    renderButtonsInto($('soButtonsGrid'));
+
+    // Update Floating Handle live status pill
+    const pill = $('fhStatusPill');
+    if (pill) {
+      const waiting = state.alerts.filter((a) => a.status === 'waiting');
+      const acked = state.alerts.filter((a) => a.status === 'acknowledged');
+      if (acked.length > 0) {
+        pill.textContent = `✋ ${acked[0].responderName || '확인됨'}`;
+        pill.classList.remove('hidden');
+      } else if (waiting.length > 0) {
+        pill.textContent = `⏳ 대기 ${waiting.length}`;
+        pill.classList.remove('hidden');
+      } else {
+        pill.classList.add('hidden');
+      }
+    }
+  }
+
+  function setDrawerOpen(open) {
+    state.drawerOpen = Boolean(open);
+    $('overlayDrawer')?.classList.toggle('hidden', !state.drawerOpen);
+    $('overlayScrim')?.classList.toggle('hidden', !state.drawerOpen);
+    $('floatingCallHandle')?.setAttribute('aria-expanded', String(state.drawerOpen));
+  }
+
+  function applyDockPosition() {
+    const isBottom = state.dockPos === 'bottom';
+    const hw = $('floatingHandleWrap');
+    const dr = $('overlayDrawer');
+    if (hw) {
+      hw.classList.toggle('pos-right', !isBottom);
+      hw.classList.toggle('pos-bottom', isBottom);
+      if (isBottom) hw.style.top = '';
+    }
+    if (dr) {
+      dr.classList.toggle('pos-right', !isBottom);
+      dr.classList.toggle('pos-bottom', isBottom);
+    }
+    if ($('dockPosToggleBtn')) {
+      $('dockPosToggleBtn').textContent = isBottom ? '📍 하단 버튼' : '📍 우측 버튼';
+    }
+  }
+
+  function updateResponsiveLayout() {
+    // When in iPad Slide Over narrow pane (<= 430px) and no PDF opened, present clean full vertical call dock!
+    const isSlideOver = window.innerWidth <= 430 && !state.docType;
+    $('slideOverStrip')?.classList.toggle('hidden', !isSlideOver);
+    $('emptyDesk')?.classList.toggle('hidden', isSlideOver || Boolean(state.docType));
+    $('floatingHandleWrap')?.classList.toggle('hidden', isSlideOver);
+  }
+
+  // ========================================================================
+  // Sermon PDF & Image Document Viewer (Stays visible beneath Floating Call!)
+  // ========================================================================
+  async function handleFileSelection(files) {
+    if (!files || !files.length) return;
+    const arr = Array.from(files);
+    const pdfFile = arr.find((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+
+    if (pdfFile) {
+      await loadPdfDocument(pdfFile);
+      return;
+    }
+
+    const imgFiles = arr.filter((f) => f.type.startsWith('image/'));
+    if (imgFiles.length) {
+      state.docType = 'images';
+      state.pdfDoc = null;
+      state.docImages = imgFiles.map((f) => URL.createObjectURL(f));
+      state.totalPages = state.docImages.length;
+      state.currentPage = 1;
+      state.zoom = 1.0;
+      renderImagePages();
+      showToast(`📄 설교 원고 이미지 ${imgFiles.length}장 열림 — 우측 [🌿 호출]로 바로 호출하세요!`);
+    }
+  }
+
+  async function loadPdfDocument(file) {
+    const container = $('docPagesContainer');
+    container.innerHTML = '<div style="padding:40px;color:#a7f3d0;font-weight:800;">📄 PDF 설교원고를 불러오는 중...</div>';
+    $('emptyDesk').classList.add('hidden');
+    $('slideOverStrip').classList.add('hidden');
+    $('docViewerWrap').classList.remove('hidden');
+    $('docControls').classList.remove('hidden');
+    $('floatingHandleWrap').classList.remove('hidden');
+
+    if (window.pdfjsLib) {
+      try {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        const arrayBuf = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuf }).promise;
+        state.docType = 'pdf';
+        state.pdfDoc = pdf;
+        state.totalPages = pdf.numPages;
+        state.currentPage = 1;
+        state.zoom = 1.0;
+        await renderAllPdfPages();
+        showToast(`📄 ${file.name} (${pdf.numPages}쪽) 열림 — 우측 [🌿 호출]로 바로 호출하세요!`);
+        return;
+      } catch (_) {}
+    }
+
+    // Fallback: Native browser PDF iframe embed if pdf.js CDN is offline
+    state.docType = 'embed';
+    if (state.docEmbedUrl) URL.revokeObjectURL(state.docEmbedUrl);
+    state.docEmbedUrl = URL.createObjectURL(file);
+    state.totalPages = 1;
+    state.currentPage = 1;
+    container.innerHTML = `<iframe class="doc-embed-fallback" src="${state.docEmbedUrl}" title="설교원고 PDF"></iframe>`;
+    updateDocHeaderControls();
+    showToast(`📄 ${file.name} 열림!`);
+  }
+
+  async function renderAllPdfPages() {
+    if (!state.pdfDoc) return;
+    const container = $('docPagesContainer');
+    container.innerHTML = '';
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const maxStageW = Math.max(320, ($('docStage').clientWidth || 760) - 44);
+
+    for (let p = 1; p <= state.pdfDoc.numPages; p++) {
+      const page = await state.pdfDoc.getPage(p);
+      const baseVp = page.getViewport({ scale: 1 });
+      const fitScale = Math.min(2.2, maxStageW / baseVp.width) * state.zoom;
+      const vp = page.getViewport({ scale: fitScale * dpr });
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'doc-page-canvas';
+      canvas.dataset.pageNum = String(p);
+      canvas.width = Math.round(vp.width);
+      canvas.height = Math.round(vp.height);
+      canvas.style.width = `${Math.round(vp.width / dpr)}px`;
+      canvas.style.height = `${Math.round(vp.height / dpr)}px`;
+      container.appendChild(canvas);
+
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    }
+    updateDocHeaderControls();
+  }
+
+  function renderImagePages() {
+    $('emptyDesk').classList.add('hidden');
+    $('slideOverStrip').classList.add('hidden');
+    $('docViewerWrap').classList.remove('hidden');
+    $('docControls').classList.remove('hidden');
+    $('floatingHandleWrap').classList.remove('hidden');
+
+    const container = $('docPagesContainer');
+    const widthPct = Math.round(state.zoom * 100);
+    container.innerHTML = state.docImages.map((src, i) => `
+      <img class="doc-page-img" data-page-num="${i + 1}" src="${src}" style="width:${Math.min(180, widthPct)}%;max-width:none;" alt="원고 ${i + 1}쪽" />
+    `).join('');
+    updateDocHeaderControls();
+  }
+
+  function updateDocHeaderControls() {
+    if ($('pageIndicator')) $('pageIndicator').textContent = `${state.currentPage} / ${Math.max(1, state.totalPages)}`;
+    if ($('zoomLabel')) $('zoomLabel').textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+
+  function jumpToDocPage(targetPage) {
+    const p = Math.max(1, Math.min(state.totalPages, targetPage));
+    state.currentPage = p;
+    updateDocHeaderControls();
+    const el = document.querySelector(`[data-page-num="${p}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ========================================================================
+  // Draggable Right-Edge Floating Handle (Drag vertically anywhere along PDF!)
+  // ========================================================================
+  function setupDraggableHandle() {
+    const wrap = $('floatingHandleWrap');
+    const btn = $('floatingCallHandle');
+    if (!wrap || !btn) return;
+
+    let dragging = false;
+    let moved = false;
+    let startY = 0;
+    let startTop = 0;
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (state.dockPos !== 'right') return;
+      dragging = true;
+      moved = false;
+      startY = e.clientY;
+      startTop = wrap.getBoundingClientRect().top + wrap.getBoundingClientRect().height / 2;
+      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    btn.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dy = e.clientY - startY;
+      if (Math.abs(dy) > 8) moved = true;
+      if (!moved) return;
+      const clamped = Math.max(96, Math.min(window.innerHeight - 64, startTop + dy));
+      wrap.style.top = `${clamped}px`;
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { btn.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (moved) {
+        btn.dataset.justDragged = '1';
+        setTimeout(() => { btn.dataset.justDragged = ''; }, 120);
+      }
+    };
+    btn.addEventListener('pointerup', endDrag);
+    btn.addEventListener('pointercancel', endDrag);
+
+    btn.addEventListener('click', () => {
+      if (btn.dataset.justDragged === '1') return;
+      setDrawerOpen(!state.drawerOpen);
+    });
+  }
+
+  // ========================================================================
+  // Button Editor Modal
+  // ========================================================================
+  function initEmojiGrid() {
+    const g = $('emojiGrid');
+    if (!g) return;
+    g.innerHTML = EMOJIS.map((em) => `<button type="button" class="emo-btn" data-emo="${em}">${em}</button>`).join('');
+    g.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-emo]');
+      if (!b) return;
+      state.edEmoji = b.dataset.emo;
+      g.querySelectorAll('.emo-btn').forEach((x) => x.classList.toggle('active', x.dataset.emo === state.edEmoji));
+    });
+  }
+
+  function openBtnEditor(existing = null) {
+    state.editingBtnId = existing ? existing.id : null;
+    $('btnEdTitle').textContent = existing ? '호출 버튼 수정 (폰과 자동 연동)' : '새 호출 버튼 추가 (폰과 자동 연동)';
+    $('edBtnLabel').value = existing ? existing.label : '';
+    $('edBtnSub').value = existing ? (existing.subtitle || '') : '';
+    $('edBtnUrgent').checked = existing ? Boolean(existing.isUrgent) : false;
+    state.edEmoji = existing ? (existing.emoji || '🔔') : '☕';
+    state.edColor = existing ? (existing.color || 'mint') : 'mint';
+
+    $('emojiGrid').querySelectorAll('.emo-btn').forEach((x) => x.classList.toggle('active', x.dataset.emo === state.edEmoji));
+    $('colorRow').querySelectorAll('.c-dot').forEach((x) => x.classList.toggle('active', x.dataset.color === state.edColor));
+    $('deleteBtnEdBtn').classList.toggle('hidden', !existing);
+    $('btnEditorModal').classList.remove('hidden');
+  }
+
+  async function saveBtnEditor() {
+    const label = ($('edBtnLabel').value || '').trim();
+    if (!label) { showToast('호출 버튼 이름을 입력해 주세요.'); return; }
+    const item = {
+      id: state.editingBtnId || ('btn-' + Date.now().toString(36)),
+      label,
+      subtitle: ($('edBtnSub').value || '').trim(),
+      emoji: state.edEmoji || '🔔',
+      color: state.edColor || 'mint',
+      isUrgent: $('edBtnUrgent').checked,
+      sortOrder: state.buttons.length
+    };
+    if (state.editingBtnId) {
+      const idx = state.buttons.findIndex((b) => b.id === state.editingBtnId);
+      if (idx >= 0) state.buttons[idx] = { ...state.buttons[idx], ...item };
+    } else {
+      state.buttons.push(item);
+    }
+    $('btnEditorModal').classList.add('hidden');
+    await syncButtonsToServer();
+    showToast(`🌿 [${label}] 저장됨 (폰과 실시간 동기화 완료!)`);
+  }
+
+  // ========================================================================
+  // Events & Boot
+  // ========================================================================
+  function bindEvents() {
+    // PIN Gate events
+    $('pinSubmitBtn')?.addEventListener('click', submitPinForm);
+    ['pinCurrentInput', 'pinMainInput', 'pinConfirmInput'].forEach((id) => {
+      $(id)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitPinForm(); } });
+    });
+    $('pinCancelChangeBtn')?.addEventListener('click', () => $('pinGateOverlay').classList.add('hidden'));
+    $('pinGateEditRoomBtn')?.addEventListener('click', () => $('pinGateRoomEditRow').classList.toggle('hidden'));
+    $('pinGateRoomApplyBtn')?.addEventListener('click', () => {
+      const next = ($('pinGateRoomInput').value || '').trim();
+      if (!next) return;
+      state.roomCode = next;
+      safeSet('churchcall_room_code', next);
+      $('pinGateRoomEditRow').classList.add('hidden');
+      checkPastorAuthAndBoot();
+    });
+
+    // Document picker & viewer controls
+    $('docFileInput')?.addEventListener('change', (e) => handleFileSelection(e.target.files));
+    $('prevPageBtn')?.addEventListener('click', () => jumpToDocPage(state.currentPage - 1));
+    $('nextPageBtn')?.addEventListener('click', () => jumpToDocPage(state.currentPage + 1));
+    $('zoomOutBtn')?.addEventListener('click', () => {
+      state.zoom = Math.max(0.6, +(state.zoom - 0.15).toFixed(2));
+      if (state.docType === 'pdf') renderAllPdfPages();
+      else if (state.docType === 'images') renderImagePages();
+    });
+    $('zoomInBtn')?.addEventListener('click', () => {
+      state.zoom = Math.min(2.0, +(state.zoom + 0.15).toFixed(2));
+      if (state.docType === 'pdf') renderAllPdfPages();
+      else if (state.docType === 'images') renderImagePages();
+    });
+    $('paperToneBtn')?.addEventListener('click', () => {
+      const order = ['normal', 'sepia', 'night'];
+      state.paperTone = order[(order.indexOf(state.paperTone) + 1) % order.length];
+      const wrap = $('docViewerWrap');
+      wrap.classList.toggle('tone-sepia', state.paperTone === 'sepia');
+      wrap.classList.toggle('tone-night', state.paperTone === 'night');
+      const names = { normal: '기본 흰색 원고', sepia: '눈 편안한 미색(세피아)', night: '야간 어두운 원고' };
+      showToast(`🌓 ${names[state.paperTone]}`);
+    });
+
+    // Native Android System-Wide Overlay Button
+    $('androidSysOverlayBtn')?.addEventListener('click', () => {
+      if (!window.ChurchCallPadAndroid) return;
+      try {
+        window.ChurchCallPadAndroid.toggleSystemOverlay(deriveRoomKey(state.roomCode), state.roomCode);
+        setTimeout(updateAndroidOverlayBtnUI, 400);
+      } catch (_) {}
+    });
+
+    // Dock position & drawer controls
+    $('dockPosToggleBtn')?.addEventListener('click', () => {
+      state.dockPos = state.dockPos === 'right' ? 'bottom' : 'right';
+      safeSet('churchcall_pad_dock_pos', state.dockPos);
+      applyDockPosition();
+      showToast(state.dockPos === 'bottom' ? '▼ 호출 버튼을 하단으로 옮겼습니다.' : '▶ 호출 버튼을 우측으로 옮겼습니다.');
+    });
+    $('openQuickCallDirectBtn')?.addEventListener('click', () => setDrawerOpen(true));
+    $('overlayScrim')?.addEventListener('click', () => setDrawerOpen(false));
+    $('odCloseBtn')?.addEventListener('click', () => setDrawerOpen(false));
+
+    $('autoCollapseCheck').checked = state.autoCollapse;
+    $('autoCollapseCheck')?.addEventListener('change', (e) => {
+      state.autoCollapse = Boolean(e.target.checked);
+      safeSet('churchcall_pad_autoclose', state.autoCollapse ? 'on' : 'off');
+    });
+
+    $('odToggleEditBtn')?.addEventListener('click', () => {
+      state.editMode = !state.editMode;
+      $('odToggleEditBtn').textContent = state.editMode ? '✓ 완료' : '✎ 편집';
+      renderAllCallViews();
+    });
+    $('odAddBtn')?.addEventListener('click', () => openBtnEditor(null));
+
+    // Delegated button grid clicks (Drawer & Slide Over)
+    const onGridClick = (e) => {
+      const cancelBtn = e.target.closest('button[data-cancel-call]');
+      if (cancelBtn) { cancelCall(cancelBtn.dataset.cancelCall); return; }
+      const tile = e.target.closest('button[data-btn-id]');
+      if (!tile) return;
+      const found = state.buttons.find((b) => b.id === tile.dataset.btnId);
+      if (!found) return;
+      if (state.editMode) openBtnEditor(found);
+      else sendCall(found);
+    };
+    $('overlayDrawer')?.addEventListener('click', onGridClick);
+    $('slideOverStrip')?.addEventListener('click', onGridClick);
+
+    // Quick messages
+    const fireDrawerQuick = () => {
+      const txt = ($('odQuickInput').value || '').trim();
+      if (!txt) return;
+      const urgent = $('odUrgentCheck').checked;
+      sendCall({ label: txt, subtitle: '목사님 패드 직접 입력', emoji: urgent ? '🚨' : '💬', color: urgent ? 'rose' : 'mint', isUrgent: urgent }, txt);
+      $('odQuickInput').value = '';
+      $('odUrgentCheck').checked = false;
+    };
+    $('odQuickSendBtn')?.addEventListener('click', fireDrawerQuick);
+    $('odQuickInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') fireDrawerQuick(); });
+
+    const fireSlideQuick = () => {
+      const txt = ($('soQuickInput').value || '').trim();
+      if (!txt) return;
+      sendCall({ label: txt, subtitle: '목사님 패드 직접 입력', emoji: '💬', color: 'mint', isUrgent: false }, txt);
+      $('soQuickInput').value = '';
+    };
+    $('soQuickSendBtn')?.addEventListener('click', fireSlideQuick);
+    $('soQuickInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') fireSlideQuick(); });
+
+    // Button Editor Modal
+    $('colorRow')?.addEventListener('click', (e) => {
+      const d = e.target.closest('button[data-color]');
+      if (!d) return;
+      state.edColor = d.dataset.color;
+      $('colorRow').querySelectorAll('.c-dot').forEach((x) => x.classList.toggle('active', x.dataset.color === state.edColor));
+    });
+    $('closeBtnEdBtn')?.addEventListener('click', () => $('btnEditorModal').classList.add('hidden'));
+    $('cancelBtnEdBtn')?.addEventListener('click', () => $('btnEditorModal').classList.add('hidden'));
+    $('saveBtnEdBtn')?.addEventListener('click', saveBtnEditor);
+    $('deleteBtnEdBtn')?.addEventListener('click', async () => {
+      if (!state.editingBtnId) return;
+      state.buttons = state.buttons.filter((b) => b.id !== state.editingBtnId);
+      $('btnEditorModal').classList.add('hidden');
+      await syncButtonsToServer();
+      showToast('호출 버튼을 삭제했습니다.');
+    });
+
+    // Settings Modal
+    $('openSettingsBtn')?.addEventListener('click', () => {
+      $('setRoomInput').value = state.roomCode;
+      updateConnectionUI();
+      $('settingsModal').classList.remove('hidden');
+    });
+    $('closeSettingsBtn')?.addEventListener('click', () => $('settingsModal').classList.add('hidden'));
+    $('saveRoomBtn')?.addEventListener('click', () => {
+      const next = ($('setRoomInput').value || '').trim();
+      if (!next) return;
+      state.roomCode = next;
+      safeSet('churchcall_room_code', next);
+      $('settingsModal').classList.add('hidden');
+      state.unlocked = false;
+      disconnectRealtime();
+      checkPastorAuthAndBoot();
+    });
+    $('setPosRightBtn')?.addEventListener('click', () => {
+      state.dockPos = 'right'; safeSet('churchcall_pad_dock_pos', 'right'); applyDockPosition(); $('settingsModal').classList.add('hidden');
+    });
+    $('setPosBottomBtn')?.addEventListener('click', () => {
+      state.dockPos = 'bottom'; safeSet('churchcall_pad_dock_pos', 'bottom'); applyDockPosition(); $('settingsModal').classList.add('hidden');
+    });
+    $('openChangePinBtn')?.addEventListener('click', () => {
+      $('settingsModal').classList.add('hidden');
+      showPinGate('change');
+    });
+
+    // Resize & Visibility Catch-up
+    window.addEventListener('resize', updateResponsiveLayout);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.unlocked) {
+        pollRoomState();
+        if (!state.wsConnected) connectRealtime();
+        updateAndroidOverlayBtnUI();
+      }
+    });
+  }
+
+  function registerSw() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    }
+  }
+
+  function boot() {
+    const params = new URLSearchParams(window.location.search);
+    const qRoom = params.get('room');
+    if (qRoom && qRoom.trim()) {
+      state.roomCode = qRoom.trim();
+      safeSet('churchcall_room_code', state.roomCode);
+    }
+
+    initEmojiGrid();
+    setupDraggableHandle();
+    bindEvents();
+    registerSw();
+    checkPastorAuthAndBoot();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

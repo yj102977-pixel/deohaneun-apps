@@ -1,6 +1,6 @@
-const CACHE_NAME = 'deohaneun-call-v11';
+const CACHE_NAME = 'deohaneun-call-v12';
 const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
-const ASSETS = ['./', './index.html', './styles.css?v=11', './app.js?v=11', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const ASSETS = ['./', './index.html', './styles.css?v=12', './app.js?v=12', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 async function forceClearAllBadgesAndNotifications() {
   if (self.navigator) {
