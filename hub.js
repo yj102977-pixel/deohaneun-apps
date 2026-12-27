@@ -2,7 +2,7 @@
  * 더하는교회 스마트 앱 허브 — 목사님 전용 인증 + 자유 순서 편집 컨트롤러
  * - 호출기(/call/)·패드(/call-pad/)와 완전히 동일한 Cloudflare 목사님 비밀번호(pastor-auth)로 통일
  * - 인증 성공 시 동일 기기의 호출기(목사님용)·패드·전 앱 공통 1004 게이트까지 자동 연동
- * - 최초 앱 순서: 호출 → 콘티 → 모바일 → 인물분석 (드래그 & ▲/▼ 버튼으로 자유 변경 + 클라우드 동기화)
+ * - 최초 앱 순서: 호출 → 모바일 → 인물분석 (드래그 & ▲/▼ 버튼으로 자유 변경 + 클라우드 동기화)
  */
 (function () {
   'use strict';
@@ -13,8 +13,8 @@
   const CHURCH_ACCESS_KEY = 'deohaneun_church_access_v1';
   const CHURCH_ACCESS_TOKEN = 'verified_v1';
 
-  // Default order requested: 호출 → 콘티 → 모바일 → 인물분석
-  const DEFAULT_APP_ORDER = ['call', 'conti', 'video', 'studio'];
+  // Default order: 호출 → 모바일 → 인물분석
+  const DEFAULT_APP_ORDER = ['call', 'video', 'studio'];
 
   const APP_CATALOG = {
     call: {
@@ -34,20 +34,6 @@
         label: '🪟 목사님 패드 전용 (설교 PDF 위 오버레이 호출기)',
         cls: 'pad-pill'
       }
-    },
-    conti: {
-      id: 'conti',
-      btnClass: 'conti-btn',
-      href: './conti/',
-      icon: '🎼',
-      title: '더하는교회 콘티',
-      badge: '12키 전조',
-      desc: '찬송가·CCM 검색 · 12키 자동 이조(악보+코드) · 왼쪽 위 송폼 표기 · 인도자 [전체 발송] 팀원 실시간 동기화',
-      subLinks: [
-        { href: './conti/?role=leader', label: '🎼 인도자용 바로가기', cls: 'conti-pill' },
-        { href: './conti/?role=member', label: '🎵 팀원용 바로가기', cls: 'conti-pill' }
-      ],
-      fullLink: null
     },
     video: {
       id: 'video',
@@ -726,7 +712,7 @@
           if (el) list.appendChild(el);
         });
       }, false);
-      showToast('↺ 기본 순서(호출 → 콘티 → 모바일 → 인물분석)로 복원했습니다.');
+      showToast('↺ 기본 순서(호출 → 모바일 → 인물분석)로 복원했습니다.');
     });
 
     $('appsList')?.addEventListener('click', (e) => {

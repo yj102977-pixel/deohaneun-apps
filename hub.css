@@ -438,7 +438,6 @@ h1 {
 }
 .app-btn:active { transform: scale(0.965); filter: brightness(1.08); }
 .call-btn { background: linear-gradient(135deg, rgba(16, 185, 129, 0.42), rgba(6, 95, 70, 0.32)); border-color: rgba(110, 231, 183, 0.7); }
-.conti-btn { background: linear-gradient(135deg, rgba(37, 99, 235, 0.44), rgba(99, 102, 241, 0.34)); border-color: rgba(147, 197, 253, 0.72); }
 .vid-btn { background: linear-gradient(135deg, rgba(56, 189, 248, 0.36), rgba(79, 70, 229, 0.26)); border-color: rgba(125, 211, 252, 0.65); }
 .studio-btn { background: linear-gradient(135deg, rgba(139, 92, 246, 0.44), rgba(56, 189, 248, 0.30)); border-color: rgba(196, 181, 253, 0.72); }
 
@@ -488,11 +487,6 @@ h1 {
 .pill.pad-pill {
   background: rgba(16, 185, 129, 0.34);
   border-color: rgba(167, 243, 208, 0.72);
-}
-.pill.conti-pill {
-  color: #e0f2fe;
-  background: rgba(56, 189, 248, 0.22);
-  border-color: rgba(125, 211, 252, 0.5);
 }
 
 /* ==================== PASSWORD CHANGE MODAL ==================== */
