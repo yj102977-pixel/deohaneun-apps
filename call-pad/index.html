@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
-  <link rel="stylesheet" href="./moti.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="stylesheet" href="./moti.css?v=6" />
 </head>
 <body>
   <div class="aurora-bg" aria-hidden="true">
@@ -86,6 +86,12 @@
         <button id="prevPageBtn" class="icon-pill" type="button" title="이전 쪽">◀</button>
         <span id="pageIndicator" class="page-ind">1 / 1</span>
         <button id="nextPageBtn" class="icon-pill" type="button" title="다음 쪽">▶</button>
+        <span class="tb-sep"></span>
+        <div class="style-seg-pill page-turn-seg" role="group" aria-label="설교 페이지 넘김 방식">
+          <button type="button" class="seg-btn" data-page-turn="vertical" title="위아래 슬라이딩으로 페이지 넘김">↕ 상하</button>
+          <button type="button" class="seg-btn" data-page-turn="swipe-ltr" title="왼쪽에서 오른쪽으로 쓸어넘겨 다음 페이지">→ 좌→우</button>
+          <button type="button" class="seg-btn" data-page-turn="swipe-rtl" title="오른쪽에서 왼쪽으로 쓸어넘겨 다음 페이지">← 우→좌</button>
+        </div>
         <span class="tb-sep"></span>
         <button id="zoomOutBtn" class="icon-pill" type="button" title="원고 축소">−</button>
         <span id="zoomLabel" class="zoom-ind">100%</span>
@@ -164,6 +170,7 @@
       <!-- Rendered PDF / Image Pages Canvas Host -->
       <div id="docViewerWrap" class="doc-viewer-wrap hidden">
         <div id="docPagesContainer" class="doc-pages-container"></div>
+        <div id="docPageFloatPill" class="doc-page-float-pill hidden" aria-live="polite">1 / 1</div>
       </div>
 
       <!-- Slide-Over Narrow Mode Dock (iPad Slide Over <= 430px) -->
@@ -347,6 +354,15 @@
       </div>
       <div class="modal-body">
         <div class="field-box">
+          <label>설교 원고 페이지 넘김 방식</label>
+          <div class="three-btn-row">
+            <button type="button" class="btn-glass-sm style-pick-btn" data-page-turn="vertical">↕ 상하 슬라이드</button>
+            <button type="button" class="btn-glass-sm style-pick-btn" data-page-turn="swipe-ltr">→ 좌→우 다음</button>
+            <button type="button" class="btn-glass-sm style-pick-btn" data-page-turn="swipe-rtl">← 우→좌 다음</button>
+          </div>
+        </div>
+
+        <div class="field-box">
           <label>오버레이 표시 형식 선택</label>
           <div class="three-btn-row">
             <button type="button" class="btn-glass-sm style-pick-btn" data-ov-style="panel">▦ 패널형</button>
@@ -417,7 +433,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./moti.js?v=5"></script>
-  <script src="./app.js?v=5"></script>
+  <script src="./moti.js?v=6"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

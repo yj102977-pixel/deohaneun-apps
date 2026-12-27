@@ -72,6 +72,7 @@
     totalPages: 0,
     zoom: 1.0,
     paperTone: 'normal', // 'normal' | 'sepia' | 'night'
+    pageTurnMode: safeGet('churchcall_pad_page_turn') || 'vertical', // 'vertical' | 'swipe-ltr' | 'swipe-rtl'
 
     // Button Editor
     editingBtnId: null,
@@ -1222,6 +1223,7 @@
       const ctx = canvas.getContext('2d');
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
     }
+    applyPageTurnModeUI(false);
     updateDocHeaderControls();
   }
 
@@ -1237,6 +1239,7 @@
     container.innerHTML = state.docImages.map((src, i) => `
       <img class="doc-page-img" data-page-num="${i + 1}" src="${src}" style="width:${Math.min(180, widthPct)}%;max-width:none;" alt="원고 ${i + 1}쪽" />
     `).join('');
+    applyPageTurnModeUI(false);
     updateDocHeaderControls();
   }
 
@@ -1245,12 +1248,275 @@
     if ($('zoomLabel')) $('zoomLabel').textContent = `${Math.round(state.zoom * 100)}%`;
   }
 
-  function jumpToDocPage(targetPage) {
+  let docFloatPillTimer = null;
+  function showDocFloatPagePill(text) {
+    const pill = $('docPageFloatPill');
+    if (!pill) return;
+    pill.textContent = text;
+    pill.classList.remove('hidden');
+    clearTimeout(docFloatPillTimer);
+    docFloatPillTimer = setTimeout(() => pill.classList.add('hidden'), 1100);
+  }
+
+  function syncActiveHorizontalPage(slideFrom = '') {
+    const pages = document.querySelectorAll('#docPagesContainer [data-page-num]');
+    pages.forEach((el) => {
+      const num = parseInt(el.dataset.pageNum || '0', 10);
+      const isAct = num === state.currentPage;
+      el.classList.toggle('active-page', isAct);
+      el.classList.remove('page-slide-from-left', 'page-slide-from-right');
+      el.style.transform = '';
+      el.style.transition = '';
+      if (isAct && slideFrom) {
+        void el.offsetWidth;
+        el.classList.add(slideFrom === 'left' ? 'page-slide-from-left' : 'page-slide-from-right');
+      }
+    });
+  }
+
+  function applyPageTurnModeUI(scrollToCurrent = true) {
+    const wrap = $('docViewerWrap');
+    const isHoriz = state.pageTurnMode === 'swipe-ltr' || state.pageTurnMode === 'swipe-rtl';
+    if (wrap) wrap.classList.toggle('nav-horizontal', isHoriz);
+
+    document.querySelectorAll('[data-page-turn]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.pageTurn === state.pageTurnMode);
+    });
+
+    if (state.totalPages > 0) {
+      if (isHoriz) {
+        syncActiveHorizontalPage('');
+        const stage = $('docStage');
+        if (stage) stage.scrollTop = 0;
+      } else {
+        document.querySelectorAll('#docPagesContainer [data-page-num]').forEach((el) => {
+          el.classList.remove('active-page', 'page-slide-from-left', 'page-slide-from-right');
+          el.style.transform = '';
+          el.style.transition = '';
+        });
+        if (scrollToCurrent) {
+          const el = document.querySelector(`#docPagesContainer [data-page-num="${state.currentPage}"]`);
+          if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
+      }
+    }
+  }
+
+  function setPageTurnMode(mode) {
+    if (!['vertical', 'swipe-ltr', 'swipe-rtl'].includes(mode)) return;
+    state.pageTurnMode = mode;
+    safeSet('churchcall_pad_page_turn', mode);
+    applyPageTurnModeUI(true);
+    const msgs = {
+      'vertical': '↕ 상하 슬라이드 모드 — 위·아래로 밀어서 페이지를 넘깁니다.',
+      'swipe-ltr': '→ 좌→우 넘김 모드 — 왼쪽에서 오른쪽으로 쓸어넘기면 다음 페이지로 이동합니다.',
+      'swipe-rtl': '← 우→좌 넘김 모드 — 오른쪽에서 왼쪽으로 쓸어넘기면 다음 페이지로 이동합니다.'
+    };
+    showToast(msgs[mode], 2400);
+  }
+
+  function jumpToDocPage(targetPage, slideFrom = '') {
+    if (state.totalPages <= 0) return;
+    const prev = state.currentPage;
     const p = Math.max(1, Math.min(state.totalPages, targetPage));
     state.currentPage = p;
     updateDocHeaderControls();
-    const el = document.querySelector(`[data-page-num="${p}"]`);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    const isHoriz = state.pageTurnMode === 'swipe-ltr' || state.pageTurnMode === 'swipe-rtl';
+    if (isHoriz) {
+      let animSide = slideFrom;
+      if (!animSide && p !== prev) {
+        if (state.pageTurnMode === 'swipe-ltr') {
+          animSide = p > prev ? 'left' : 'right';
+        } else {
+          animSide = p > prev ? 'right' : 'left';
+        }
+      }
+      syncActiveHorizontalPage(animSide);
+      const stage = $('docStage');
+      if (stage) stage.scrollTo({ top: 0, behavior: 'auto' });
+      if (p !== prev) {
+        const dirHint = state.pageTurnMode === 'swipe-ltr'
+          ? (p > prev ? '→ 다음' : '← 이전')
+          : (p > prev ? '다음 →' : '← 이전');
+        showDocFloatPagePill(`${dirHint} · ${p} / ${state.totalPages}`);
+      }
+    } else {
+      const el = document.querySelector(`#docPagesContainer [data-page-num="${p}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function setupDocPageTurnGestures() {
+    const stage = $('docStage');
+    const wrap = $('docViewerWrap');
+    if (!stage || !wrap) return;
+
+    // 1. Live current-page tracking during vertical sliding
+    let scrollRaf = 0;
+    stage.addEventListener('scroll', () => {
+      if (state.pageTurnMode !== 'vertical' || state.totalPages <= 1) return;
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        const stageRect = stage.getBoundingClientRect();
+        const midY = stageRect.top + stageRect.height * 0.42;
+        const pages = document.querySelectorAll('#docPagesContainer [data-page-num]');
+        let bestPage = state.currentPage;
+        let bestDist = Infinity;
+        pages.forEach((el) => {
+          const r = el.getBoundingClientRect();
+          const c = r.top + r.height / 2;
+          const d = Math.abs(c - midY);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPage = parseInt(el.dataset.pageNum || '1', 10);
+          }
+        });
+        if (bestPage !== state.currentPage) {
+          state.currentPage = bestPage;
+          updateDocHeaderControls();
+        }
+      });
+    }, { passive: true });
+
+    // 2. Live horizontal finger/mouse swipe page-turn (LTR: left→right=next | RTL: right→left=next)
+    let swiping = false;
+    let lockedAxis = ''; // '' | 'x' | 'y'
+    let pointerId = null;
+    let startX = 0, startY = 0, lastDx = 0, startTime = 0;
+    let activePageEl = null;
+
+    const getActivePageEl = () => document.querySelector(`#docPagesContainer [data-page-num="${state.currentPage}"]`);
+
+    const resetPageTransform = (animate = true) => {
+      if (!activePageEl) return;
+      if (animate) activePageEl.style.transition = 'transform 240ms cubic-bezier(0.34, 1.4, 0.64, 1)';
+      else activePageEl.style.transition = '';
+      activePageEl.style.transform = '';
+      const target = activePageEl;
+      if (animate) setTimeout(() => { target.style.transition = ''; }, 260);
+    };
+
+    wrap.addEventListener('pointerdown', (e) => {
+      if (state.pageTurnMode === 'vertical' || state.drawerOpen || state.totalPages <= 1 || state.docType === 'embed') return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      swiping = true;
+      lockedAxis = '';
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastDx = 0;
+      startTime = Date.now();
+      activePageEl = getActivePageEl();
+      if (activePageEl) {
+        activePageEl.classList.remove('page-slide-from-left', 'page-slide-from-right');
+        activePageEl.style.transition = 'none';
+      }
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!swiping || e.pointerId !== pointerId) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!lockedAxis) {
+        if (Math.hypot(dx, dy) < 12) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+          lockedAxis = 'x';
+        } else {
+          lockedAxis = 'y';
+          swiping = false;
+          resetPageTransform(false);
+          return;
+        }
+      }
+
+      if (lockedAxis === 'x' && activePageEl) {
+        lastDx = dx;
+        const deltaStep = state.pageTurnMode === 'swipe-ltr'
+          ? (dx > 0 ? 1 : -1)
+          : (dx < 0 ? 1 : -1);
+        const atEdge = (state.currentPage + deltaStep < 1) || (state.currentPage + deltaStep > state.totalPages);
+        const damped = atEdge ? dx * 0.24 : dx * 0.85;
+        activePageEl.style.transform = `translateX(${damped.toFixed(1)}px)`;
+      }
+    });
+
+    const finishSwipe = (e) => {
+      if (!swiping || (e.pointerId !== undefined && e.pointerId !== pointerId)) return;
+      swiping = false;
+      pointerId = null;
+
+      if (lockedAxis === 'x') {
+        const elapsed = Math.max(1, Date.now() - startTime);
+        const speed = Math.abs(lastDx) / elapsed; // px/ms
+        const shouldFlip = Math.abs(lastDx) >= 54 || (Math.abs(lastDx) >= 24 && speed >= 0.32);
+
+        if (shouldFlip) {
+          const isLtr = state.pageTurnMode === 'swipe-ltr';
+          const step = isLtr ? (lastDx > 0 ? 1 : -1) : (lastDx < 0 ? 1 : -1);
+          const nextPage = state.currentPage + step;
+          if (nextPage >= 1 && nextPage <= state.totalPages) {
+            const incomingSide = lastDx > 0 ? 'left' : 'right';
+            jumpToDocPage(nextPage, incomingSide);
+            activePageEl = null;
+            return;
+          } else {
+            showDocFloatPagePill(nextPage < 1 ? '첫 페이지입니다' : '마지막 페이지입니다');
+          }
+        }
+        resetPageTransform(true);
+      } else {
+        resetPageTransform(false);
+      }
+      activePageEl = null;
+    };
+
+    window.addEventListener('pointerup', finishSwipe);
+    window.addEventListener('pointercancel', () => {
+      if (!swiping) return;
+      swiping = false;
+      pointerId = null;
+      resetPageTransform(true);
+      activePageEl = null;
+    });
+
+    // 3. Trackpad horizontal 2-finger swipe (Mac) in horizontal page-turn mode
+    let horizWheelLock = false;
+    wrap.addEventListener('wheel', (e) => {
+      if (state.pageTurnMode === 'vertical' || state.drawerOpen || state.totalPages <= 1) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.25 && Math.abs(e.deltaX) > 22) {
+        e.preventDefault();
+        if (horizWheelLock) return;
+        horizWheelLock = true;
+        setTimeout(() => { horizWheelLock = false; }, 380);
+        // Natural horizontal scroll: swipe finger left->right produces negative deltaX on macOS
+        const fingerMovedRight = e.deltaX < 0;
+        const step = state.pageTurnMode === 'swipe-ltr'
+          ? (fingerMovedRight ? 1 : -1)
+          : (fingerMovedRight ? -1 : 1);
+        const nextPage = state.currentPage + step;
+        if (nextPage >= 1 && nextPage <= state.totalPages) {
+          jumpToDocPage(nextPage, fingerMovedRight ? 'left' : 'right');
+        }
+      }
+    }, { passive: false });
+
+    // 4. Keyboard arrow shortcuts for pulpit Bluetooth page-turner / iPad keyboard
+    window.addEventListener('keydown', (e) => {
+      if (!state.unlocked || state.totalPages <= 1 || state.drawerOpen) return;
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        if (e.key === ' ' && state.pageTurnMode === 'vertical') return;
+        e.preventDefault();
+        jumpToDocPage(state.currentPage + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        jumpToDocPage(state.currentPage - 1);
+      }
+    });
   }
 
   // ========================================================================
@@ -1460,6 +1726,11 @@
         safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
         applyOverlayStyleAndScale();
         showToast(`오버레이 크기 ${Math.round(state.overlayScale * 100)}%`, 1300);
+        return;
+      }
+      const ptBtn = e.target.closest('button[data-page-turn]');
+      if (ptBtn) {
+        setPageTurnMode(ptBtn.dataset.pageTurn);
       }
     });
 
@@ -1655,7 +1926,9 @@
     initEmojiGrid();
     setupDraggableHandle();
     setupGearWheelSpin();
+    setupDocPageTurnGestures();
     applyOverlayStyleAndScale();
+    applyPageTurnModeUI(false);
     bindEvents();
     registerSw();
     checkPastorAuthAndBoot();

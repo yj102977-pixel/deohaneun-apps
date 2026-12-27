@@ -376,10 +376,12 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
 
 /* PDF / Image Pages Viewer */
 .doc-viewer-wrap {
+  position: relative;
   padding: 16px 16px 110px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  min-height: 100%;
 }
 .doc-pages-container {
   display: flex;
@@ -396,6 +398,62 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   background: #ffffff;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
   transition: filter 0.2s ease;
+}
+
+/* Horizontal Swipe Single-Page Mode (Left→Right or Right→Left Next Page) */
+.doc-viewer-wrap.nav-horizontal {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow-x: hidden;
+  padding: 14px 14px 96px;
+}
+.doc-viewer-wrap.nav-horizontal .doc-pages-container {
+  gap: 0;
+  min-height: calc(100dvh - 150px);
+  justify-content: center;
+}
+.doc-viewer-wrap.nav-horizontal .doc-page-canvas,
+.doc-viewer-wrap.nav-horizontal .doc-page-img {
+  display: none;
+  will-change: transform, opacity;
+}
+.doc-viewer-wrap.nav-horizontal .doc-page-canvas.active-page,
+.doc-viewer-wrap.nav-horizontal .doc-page-img.active-page {
+  display: block;
+}
+.doc-page-canvas.page-slide-from-right,
+.doc-page-img.page-slide-from-right {
+  animation: docSlideFromRight 310ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+.doc-page-canvas.page-slide-from-left,
+.doc-page-img.page-slide-from-left {
+  animation: docSlideFromLeft 310ms cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+@keyframes docSlideFromRight {
+  from { opacity: 0.35; transform: translateX(64px) scale(0.985); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes docSlideFromLeft {
+  from { opacity: 0.35; transform: translateX(-64px) scale(0.985); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.doc-page-float-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 65;
+  padding: 7px 15px;
+  border-radius: 999px;
+  background: rgba(5, 30, 22, 0.88);
+  border: 1px solid rgba(110, 231, 183, 0.55);
+  color: #ecfdf5;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 .doc-viewer-wrap.tone-sepia .doc-page-canvas,
 .doc-viewer-wrap.tone-sepia .doc-page-img {
