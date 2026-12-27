@@ -18,11 +18,14 @@
   const MK = window.LuminaSheetMarkup;
   const MXML = window.LuminaMusicXMLParser;
   const IMGTR = window.LuminaImageSheetTransposer;
+  const OMR = window.LuminaOMRConverter;
 
   let playingSheetIdx = -1;
   let playingPreview = false;
   const openRangeEditors = new Set();
   const scanningSheetIdxSet = new Set();
+  const convertingOmrIdxSet = new Set();
+  const showOriginalImgIdxSet = new Set();
   let activeChordPinIdx = -1;
 
   // ========================================================================
@@ -1130,6 +1133,7 @@
     const keySub = delta === 0 ? `원키 · ♩=${song.bpm || 76}` : `전조확인 ✓ (${delta > 0 ? '+' : ''}${delta}반음)`;
     const detectedCount = Array.isArray(song.detectedChords) ? song.detectedChords.length : 0;
     const isScanning = scanningSheetIdxSet.has(songIdx);
+    const isConverting = convertingOmrIdxSet.has(songIdx);
     const isPinOn = activeChordPinIdx === songIdx;
 
     // Show top chord strip only when image doesn't yet have in-place detected chords
@@ -1146,18 +1150,21 @@
     const ocrBarHtml = state.role === 'leader' ? `
       <div class="img-ocr-strip no-print">
         <div class="img-ocr-actions">
-          <button type="button" class="img-ocr-btn" data-action="scan-img-chords" data-idx="${songIdx}" ${isScanning ? 'disabled' : ''}>
-            ${isScanning ? '⏳ 이미지 분석 중...' : (detectedCount ? `🧠 코드 다시 인식 (${detectedCount}개 적용됨)` : '🧠 이미지 코드 자동 인식 · 이미지 내 이조')}
+          <button type="button" class="img-ocr-btn pin-active" data-action="convert-img-omr" data-idx="${songIdx}" ${isConverting || isScanning ? 'disabled' : ''}>
+            ${isConverting ? '⏳ 오선지 변환 중...' : '✨ 이미지 → 오선지 악보 변환 (음표+코드+가사)'}
+          </button>
+          <button type="button" class="img-ocr-btn" data-action="scan-img-chords" data-idx="${songIdx}" ${isScanning || isConverting ? 'disabled' : ''}>
+            ${isScanning ? '⏳ 이미지 분석 중...' : (detectedCount ? `🧠 코드 다시 인식 (${detectedCount}개)` : '🧠 이미지만 코드 치환')}
           </button>
           <button type="button" class="img-ocr-btn ${isPinOn ? 'pin-active' : 'ghost'}" data-action="toggle-chord-pin" data-idx="${songIdx}">
-            ${isPinOn ? '✓ 코드 찍기 중 (악보 위를 탭하세요)' : '📍 코드 직접 찍기'}
+            ${isPinOn ? '✓ 코드 찍기 중' : '📍 코드 직접 찍기'}
           </button>
           ${detectedCount ? `<button type="button" class="img-ocr-btn ghost" data-action="clear-img-chords" data-idx="${songIdx}">↺ 인식 초기화</button>` : ''}
         </div>
         <div class="img-ocr-note">
           ${detectedCount
-            ? `✅ 이미지 속 코드 <b>${detectedCount}개</b>를 찾아 <b>이미지 위에서 직접 바뀐 키로 덮어씁니다</b>. 누락된 코드는 <b>[📍 코드 직접 찍기]</b>로 추가하세요.`
-            : `💡 <b>[🧠 이미지 코드 자동 인식]</b>을 누르면 이미지 속 코드 위치를 찾아 <b>키 변경 시 악보 이미지 자체의 코드가 바뀝니다</b>. (음표 머리·조표까지 완벽히 다시 그리려면 <b>.musicxml</b> 파일 업로드를 권장합니다)`}
+            ? `✅ 이미지 속 코드 <b>${detectedCount}개</b>가 이미지 위에서 직접 바뀝니다. <b>[✨ 이미지 → 오선지 악보 변환]</b>을 누르면 오선지·음표·한글 가사까지 새 벡터 악보로 변환해 키를 바꿀 때 <b>음표·조표·코드가 함께 이동</b>합니다.`
+            : `💡 <b>[✨ 이미지 → 오선지 악보 변환]</b>을 누르면 사진의 5줄 오선지·음표·코드·한글 가사를 읽어 <b>키 변경 시 음표까지 움직이는 진짜 오선지 악보</b>로 자동 변환합니다. (원본 사진은 백업되어 언제든 비교·복귀 가능)`}
         </div>
       </div>
     ` : '';
@@ -1286,13 +1293,22 @@
 
       const hasNotes = !song.customImageDataUrl && (Boolean(song.hasMelody) || countNotesInSong(song) > 0);
       const isPlayingThis = playingSheetIdx === idx;
+      const hasOrigBackup = Boolean(song.originalImageBackup) && !song.customImageDataUrl;
+      const showingOrigRef = showOriginalImgIdxSet.has(idx);
       const playBtnHtml = hasNotes ? `
         <div class="sheet-quick-strip no-print">
-          <button type="button" class="play-melody-btn ${isPlayingThis ? 'playing' : ''}" data-action="toggle-play-sheet" data-idx="${idx}">
-            ${isPlayingThis ? '⏹ 멜로디 정지' : `▶ 멜로디 미리듣기 (${escapeHtml(curMeta.shortLabel)}키)`}
-          </button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="play-melody-btn ${isPlayingThis ? 'playing' : ''}" data-action="toggle-play-sheet" data-idx="${idx}">
+              ${isPlayingThis ? '⏹ 멜로디 정지' : `▶ 멜로디 미리듣기 (${escapeHtml(curMeta.shortLabel)}키)`}
+            </button>
+            ${hasOrigBackup ? `
+              <button type="button" class="img-ocr-btn ghost" data-action="toggle-orig-ref" data-idx="${idx}">${showingOrigRef ? '🙈 원본 사진 닫기' : '🖼️ 원본 사진 비교'}</button>
+              ${state.role === 'leader' ? `<button type="button" class="img-ocr-btn ghost" data-action="restore-orig-img" data-idx="${idx}">↩ 원본 이미지로 복귀</button>` : ''}
+            ` : ''}
+          </div>
           <span class="mk-saved-hint">실제 음표·가사 완성 악보 · 12키 자동 이조</span>
         </div>
+        ${hasOrigBackup && showingOrigRef ? `<div style="margin-bottom:8px;padding:8px;border-radius:12px;background:rgba(255,255,255,0.92);"><img src="${song.originalImageBackup}" style="width:100%;height:auto;border-radius:8px;display:block;" alt="원본 악보 비교"/></div>` : ''}
       ` : '';
 
       const ccmAttachHtml = (!hasNotes && !song.customImageDataUrl && state.role === 'leader') ? `
@@ -2093,6 +2109,45 @@
       renderFinalView();
     });
 
+    async function handleConvertImageToOmr(idx) {
+      const song = state.conti.songs[idx];
+      if (!song || !song.customImageDataUrl || !OMR) return;
+      if (convertingOmrIdxSet.has(idx)) return;
+      convertingOmrIdxSet.add(idx);
+      renderFinalView();
+      showToast('✨ 오선지·음표·코드·한글 가사를 읽어 새 악보로 변환하는 중입니다... (최초 1회 약 10~20초)', 4200);
+      try {
+        const res = await OMR.convertImageToVectorScore(
+          song.customImageDataUrl,
+          { originalKey: song.originalKey || 'G' },
+          (msg) => {
+            const btn = document.querySelector(`button[data-action="convert-img-omr"][data-idx="${idx}"]`);
+            if (btn) btn.textContent = `⏳ ${msg}`;
+          }
+        );
+        song.originalImageBackup = song.customImageDataUrl;
+        song.customImageDataUrl = '';
+        song.sections = res.sections;
+        song.hasMelody = true;
+        if (res.detectedKey) {
+          song.originalKey = res.detectedKey;
+          song.currentKey = res.detectedKey;
+        }
+        if (res.songForm) song.songForm = res.songForm;
+        song.detectedChords = [];
+        activeChordPinIdx = -1;
+        saveLocalStorage();
+        recalcPendingChanges();
+        const st = res.stats || {};
+        showToast(`✅ 오선지 악보 변환 완료! (단 ${st.staves} · 마디 ${st.bars} · 음표 ${st.notes}개 · 코드 ${st.chords}개 · 가사 ${st.syllables}음절) 이제 키를 바꾸면 음표·조표·코드가 함께 바뀝니다!`, 4800);
+      } catch (err) {
+        showToast(`❌ 변환 오류: ${err && err.message ? err.message : '더 선명한 이미지를 올려주세요.'}`, 4000);
+      } finally {
+        convertingOmrIdxSet.delete(idx);
+        renderFinalView();
+      }
+    }
+
     async function handleScanImageChords(idx) {
       const song = state.conti.songs[idx];
       if (!song || !song.customImageDataUrl || !IMGTR) return;
@@ -2167,6 +2222,28 @@
       const idx = parseInt(btn.dataset.idx, 10);
       const scope = btn.dataset.scope || 'builder';
 
+      if (action === 'convert-img-omr') {
+        handleConvertImageToOmr(idx);
+        return;
+      }
+      if (action === 'toggle-orig-ref') {
+        if (showOriginalImgIdxSet.has(idx)) showOriginalImgIdxSet.delete(idx);
+        else showOriginalImgIdxSet.add(idx);
+        renderFinalView();
+        return;
+      }
+      if (action === 'restore-orig-img') {
+        const song = state.conti.songs[idx];
+        if (!song || !song.originalImageBackup) return;
+        song.customImageDataUrl = song.originalImageBackup;
+        song.hasMelody = false;
+        showOriginalImgIdxSet.delete(idx);
+        saveLocalStorage();
+        recalcPendingChanges();
+        renderFinalView();
+        showToast('↩ 원본 이미지 악보로 복귀했습니다.');
+        return;
+      }
       if (action === 'scan-img-chords') {
         handleScanImageChords(idx);
         return;
