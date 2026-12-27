@@ -610,8 +610,25 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   inset: 0;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.58));
+  pointer-events: none;
   will-change: transform;
+}
+.gear-scale-badge {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, calc(-50% - calc(62px * var(--ov-scale))));
+  z-index: 12;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(5, 36, 25, 0.92);
+  border: 1px solid rgba(110, 231, 183, 0.72);
+  color: #ecfdf5;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 .gear-spokes-host {
   position: absolute;
@@ -639,6 +656,9 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   padding: 3px;
   cursor: pointer;
   pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   will-change: transform;
   font-family: inherit;
 }

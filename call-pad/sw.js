@@ -1,12 +1,12 @@
-const CACHE_NAME = 'deohaneun-call-pad-v4';
+const CACHE_NAME = 'deohaneun-call-pad-v5';
 const ASSETS = [
   './',
   './index.html',
   '../church-gate.js?v=1',
-  './styles.css?v=4',
-  './moti.css?v=4',
-  './moti.js?v=4',
-  './app.js?v=4',
+  './styles.css?v=5',
+  './moti.css?v=5',
+  './moti.js?v=5',
+  './app.js?v=5',
   './manifest.json',
   './icon.svg',
   './icon-192.png',

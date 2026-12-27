@@ -759,20 +759,7 @@
     showToast(`오버레이 크기 ${Math.round(next * 100)}%`, 1300);
   }
 
-  // ---- Build 16-tooth SVG gear ring once ----
-  function initGearCogSvg() {
-    const g = $('gearTeethGroup');
-    if (!g || g.childElementCount > 0) return;
-    const teeth = 16;
-    const cx = 170, cy = 170;
-    const parts = [];
-    for (let i = 0; i < teeth; i++) {
-      const deg = i * (360 / teeth);
-      parts.push(`<rect x="${cx - 9}" y="12" width="18" height="22" rx="5" fill="rgba(52, 211, 153, 0.52)" stroke="rgba(167, 243, 208, 0.72)" stroke-width="1.4" transform="rotate(${deg} ${cx} ${cy})" />`);
-    }
-    g.innerHTML = parts.join('');
-  }
-
+  // ---- Borderless Gesture Radial Dial (No teeth, no outer border; touch rotate + pinch/radial drag zoom) ----
   function getGearStageDiameter() {
     const vw = window.innerWidth || 1024;
     return Math.min(336 * state.overlayScale, vw * 0.92);
@@ -803,17 +790,11 @@
 
   function renderGearWheel() {
     const host = $('gearSpokesHost');
-    const ring = $('gearSvgRing');
     if (!host) return;
-    initGearCogSvg();
 
     const list = state.buttons.slice(0, 12);
     const n = Math.max(1, list.length);
-    const radius = getGearStageDiameter() * 0.34;
-
-    if (ring) {
-      ring.style.transform = `rotate(${state.gearAngleDeg.toFixed(1)}deg)`;
-    }
+    const radius = getGearStageDiameter() * 0.35;
 
     host.innerHTML = list.map((b, i) => {
       const deg = (i * 360) / n - 90 + state.gearAngleDeg;
@@ -834,13 +815,11 @@
   }
 
   function updateGearRotationVisuals() {
-    const ring = $('gearSvgRing');
     const host = $('gearSpokesHost');
-    if (ring) ring.style.transform = `rotate(${state.gearAngleDeg.toFixed(1)}deg)`;
     if (!host) return;
     const btns = host.querySelectorAll('.gear-spoke-btn');
     const n = Math.max(1, btns.length);
-    const radius = getGearStageDiameter() * 0.34;
+    const radius = getGearStageDiameter() * 0.35;
     btns.forEach((btn, i) => {
       const deg = (i * 360) / n - 90 + state.gearAngleDeg;
       const rad = (deg * Math.PI) / 180;
@@ -850,55 +829,219 @@
     });
   }
 
+  let scaleBadgeTimer = null;
+  function showLiveGearScaleBadge(pct) {
+    const b = $('gearScaleBadge');
+    if (!b) return;
+    b.textContent = `🔍 ${pct}%`;
+    b.classList.remove('hidden');
+    clearTimeout(scaleBadgeTimer);
+    scaleBadgeTimer = setTimeout(() => b.classList.add('hidden'), 850);
+  }
+
+  function applyLiveWheelScale(nextScale) {
+    const clamped = Math.max(0.65, Math.min(1.35, +nextScale.toFixed(3)));
+    state.overlayScale = clamped;
+    document.documentElement.style.setProperty('--ov-scale', String(clamped));
+    const pct = Math.round(clamped * 100);
+    if ($('ovScaleRange')) $('ovScaleRange').value = String(pct);
+    if ($('ovScaleValue')) $('ovScaleValue').textContent = `${pct}%`;
+    updateGearRotationVisuals();
+    showLiveGearScaleBadge(pct);
+  }
+
   function setupGearWheelSpin() {
     const stage = $('gearStage');
     if (!stage) return;
-    let spinning = false;
-    let moved = false;
-    let prevAngle = 0;
 
-    const getPtrAngle = (e) => {
-      const r = stage.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      return Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+    const pointers = new Map();
+    let gestureMode = 'none'; // 'none' | 'pending' | 'rotate' | 'zoom' | 'pinch'
+    let moved = false;
+    let startX = 0, startY = 0, startR = 0, startAngle = 0, prevAngle = 0, startScale = 1;
+    let pinchStartDist = 0, pinchStartScale = 1, pinchPrevAngle = 0;
+    let angularVel = 0;
+    let momentumRaf = 0;
+    let wheelSaveTimer = null;
+
+    const stopMomentum = () => {
+      if (momentumRaf) { cancelAnimationFrame(momentumRaf); momentumRaf = 0; }
     };
+
+    const getCenter = () => {
+      const r = stage.getBoundingClientRect();
+      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    };
+
+    const getPolar = (x, y) => {
+      const { cx, cy } = getCenter();
+      const dx = x - cx;
+      const dy = y - cy;
+      return {
+        r: Math.hypot(dx, dy),
+        deg: Math.atan2(dy, dx) * (180 / Math.PI)
+      };
+    };
+
+    const getTwoPointerMetrics = () => {
+      const pts = Array.from(pointers.values());
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.max(10, Math.hypot(dx, dy)),
+        deg: Math.atan2(dy, dx) * (180 / Math.PI)
+      };
+    };
+
+    // Prevent iPadOS Safari native page pinch-zoom while pinching the radial dial
+    stage.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+    stage.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+    stage.addEventListener('touchmove', (e) => {
+      if (e.touches && e.touches.length >= 2) e.preventDefault();
+    }, { passive: false });
 
     stage.addEventListener('pointerdown', (e) => {
       if (e.target.closest('#gearCenterCloseBtn')) return;
-      spinning = true;
-      moved = false;
-      prevAngle = getPtrAngle(e);
+      stopMomentum();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 1) {
+        gestureMode = 'pending';
+        moved = false;
+        angularVel = 0;
+        startX = e.clientX;
+        startY = e.clientY;
+        const p = getPolar(e.clientX, e.clientY);
+        startR = p.r;
+        startAngle = p.deg;
+        prevAngle = p.deg;
+        startScale = state.overlayScale;
+      } else if (pointers.size === 2) {
+        gestureMode = 'pinch';
+        moved = true;
+        const m = getTwoPointerMetrics();
+        pinchStartDist = m.dist;
+        pinchStartScale = state.overlayScale;
+        pinchPrevAngle = m.deg;
+      }
     });
 
     window.addEventListener('pointermove', (e) => {
-      if (!spinning) return;
-      const curr = getPtrAngle(e);
-      let delta = curr - prevAngle;
-      if (delta > 180) delta -= 360;
-      if (delta < -180) delta += 360;
-      if (Math.abs(delta) > 1.2) moved = true;
-      if (!moved) return;
-      prevAngle = curr;
-      state.gearAngleDeg += delta;
-      updateGearRotationVisuals();
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size >= 2) {
+        const m = getTwoPointerMetrics();
+        if (pinchStartDist > 0) {
+          applyLiveWheelScale(pinchStartScale * (m.dist / pinchStartDist));
+        }
+        let dAng = m.deg - pinchPrevAngle;
+        if (dAng > 180) dAng -= 360;
+        if (dAng < -180) dAng += 360;
+        pinchPrevAngle = m.deg;
+        if (Math.abs(dAng) > 0.25 && Math.abs(dAng) < 35) {
+          state.gearAngleDeg += dAng;
+          updateGearRotationVisuals();
+        }
+        moved = true;
+        return;
+      }
+
+      if (gestureMode === 'none') return;
+      const travel = Math.hypot(e.clientX - startX, e.clientY - startY);
+      const p = getPolar(e.clientX, e.clientY);
+
+      if (gestureMode === 'pending') {
+        if (travel < 9) return;
+        moved = true;
+        let dStart = p.deg - startAngle;
+        if (dStart > 180) dStart -= 360;
+        if (dStart < -180) dStart += 360;
+        const radialTravel = Math.abs(p.r - startR);
+        const arcTravel = Math.abs(startR * (dStart * Math.PI / 180));
+        if (startR >= 36 && radialTravel > arcTravel * 1.55) {
+          gestureMode = 'zoom';
+        } else {
+          gestureMode = 'rotate';
+          prevAngle = p.deg;
+        }
+      }
+
+      if (gestureMode === 'zoom') {
+        const ratio = p.r / Math.max(36, startR);
+        applyLiveWheelScale(startScale * ratio);
+        return;
+      }
+
+      if (gestureMode === 'rotate') {
+        let delta = p.deg - prevAngle;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        prevAngle = p.deg;
+        state.gearAngleDeg += delta;
+        angularVel = angularVel * 0.55 + delta * 0.45;
+        updateGearRotationVisuals();
+      }
     });
 
-    const stopSpin = () => {
-      if (!spinning) return;
-      spinning = false;
-      if (moved) {
-        stage.dataset.justSpun = '1';
-        setTimeout(() => { stage.dataset.justSpun = ''; }, 140);
+    const finishPointer = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+
+      if (pointers.size === 1 && gestureMode === 'pinch') {
+        // Remaining finger transitions smoothly to idle until lifted
+        safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
+        positionGearNearHandle();
+        gestureMode = 'none';
+        return;
+      }
+
+      if (pointers.size === 0) {
+        const prevMode = gestureMode;
+        gestureMode = 'none';
+
+        if (prevMode === 'zoom' || prevMode === 'pinch') {
+          safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
+          positionGearNearHandle();
+        } else if (prevMode === 'rotate' && Math.abs(angularVel) > 0.7) {
+          const step = () => {
+            state.gearAngleDeg += angularVel;
+            angularVel *= 0.91;
+            updateGearRotationVisuals();
+            if (Math.abs(angularVel) > 0.14) {
+              momentumRaf = requestAnimationFrame(step);
+            } else {
+              momentumRaf = 0;
+            }
+          };
+          momentumRaf = requestAnimationFrame(step);
+        }
+
+        if (moved) {
+          stage.dataset.justSpun = '1';
+          setTimeout(() => { stage.dataset.justSpun = ''; }, 160);
+        }
       }
     };
-    window.addEventListener('pointerup', stopSpin);
-    window.addEventListener('pointercancel', stopSpin);
 
+    window.addEventListener('pointerup', finishPointer);
+    window.addEventListener('pointercancel', finishPointer);
+
+    // Trackpad pinch (ctrlKey) zooms; regular scroll rotates
     stage.addEventListener('wheel', (e) => {
       e.preventDefault();
-      state.gearAngleDeg += (e.deltaY > 0 ? 18 : -18);
-      updateGearRotationVisuals();
+      stopMomentum();
+      if (e.ctrlKey || e.metaKey) {
+        applyLiveWheelScale(state.overlayScale - e.deltaY * 0.0045);
+        clearTimeout(wheelSaveTimer);
+        wheelSaveTimer = setTimeout(() => {
+          safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
+          positionGearNearHandle();
+        }, 220);
+      } else {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        state.gearAngleDeg += d * 0.25;
+        updateGearRotationVisuals();
+      }
     }, { passive: false });
   }
 
@@ -1322,10 +1465,6 @@
 
     $('odSizeDownBtn')?.addEventListener('click', () => adjustOverlayScale(-0.1));
     $('odSizeUpBtn')?.addEventListener('click', () => adjustOverlayScale(0.1));
-    $('gearSizeDownBtn')?.addEventListener('click', () => adjustOverlayScale(-0.1));
-    $('gearSizeUpBtn')?.addEventListener('click', () => adjustOverlayScale(0.1));
-    $('gearSpinLeftBtn')?.addEventListener('click', () => { state.gearAngleDeg -= 36; updateGearRotationVisuals(); });
-    $('gearSpinRightBtn')?.addEventListener('click', () => { state.gearAngleDeg += 36; updateGearRotationVisuals(); });
     $('gearCenterCloseBtn')?.addEventListener('click', () => setDrawerOpen(false));
 
     const promptQuickCallMsg = () => {
@@ -1514,7 +1653,6 @@
     }
 
     initEmojiGrid();
-    initGearCogSvg();
     setupDraggableHandle();
     setupGearWheelSpin();
     applyOverlayStyleAndScale();

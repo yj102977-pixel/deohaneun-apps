@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
-  <link rel="stylesheet" href="./moti.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./moti.css?v=5" />
 </head>
 <body>
   <div class="aurora-bg" aria-hidden="true">
@@ -134,8 +134,8 @@
             </button>
             <button type="button" class="dsp-card" data-pick-preview-style="wheel">
               <span class="dsp-ico">⚙️</span>
-              <strong>원형 톱니바퀴형</strong>
-              <small>손가락으로 돌리는 원형 기어 다이얼</small>
+              <strong>원형 다이얼형</strong>
+              <small>손으로 돌려 회전 · 끌어/핀치로 확대·축소</small>
             </button>
           </div>
 
@@ -255,50 +255,40 @@
       </div>
     </aside>
 
-    <!-- ==================== MODE 3: ROTATABLE RADIAL GEAR WHEEL OVERLAY ==================== -->
-    <div id="radialGearOverlay" class="radial-gear-overlay hidden" role="dialog" aria-label="원형 톱니바퀴 호출 다이얼">
+    <!-- ==================== MODE 3: BORDERLESS GESTURE RADIAL DIAL OVERLAY ==================== -->
+    <div id="radialGearOverlay" class="radial-gear-overlay hidden" role="dialog" aria-label="원형 회전 호출 다이얼">
       <div id="gearStage" class="gear-stage">
-        <!-- Precision Machined Liquid Glass 16-Tooth Gear Cog SVG -->
+        <!-- Soft Borderless Ambient Backdrop (No Gear Teeth, No Outer Border) -->
         <svg id="gearSvgRing" class="gear-svg-ring" viewBox="0 0 340 340" aria-hidden="true">
           <defs>
-            <radialGradient id="gearFill" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="rgba(16, 185, 129, 0.24)" />
-              <stop offset="68%" stop-color="rgba(6, 36, 25, 0.86)" />
-              <stop offset="100%" stop-color="rgba(5, 24, 17, 0.94)" />
+            <radialGradient id="dialSoftGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="rgba(16, 185, 129, 0.20)" />
+              <stop offset="62%" stop-color="rgba(5, 28, 20, 0.42)" />
+              <stop offset="100%" stop-color="rgba(5, 28, 20, 0)" />
             </radialGradient>
-            <linearGradient id="gearRim" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="rgba(167, 243, 208, 0.85)" />
-              <stop offset="50%" stop-color="rgba(16, 185, 129, 0.45)" />
-              <stop offset="100%" stop-color="rgba(110, 231, 183, 0.78)" />
-            </linearGradient>
           </defs>
-          <g id="gearTeethGroup"></g>
-          <circle cx="170" cy="170" r="144" fill="url(#gearFill)" stroke="url(#gearRim)" stroke-width="2.5" />
-          <circle cx="170" cy="170" r="108" fill="none" stroke="rgba(167, 243, 208, 0.22)" stroke-width="1.5" stroke-dasharray="6 5" />
-          <circle cx="170" cy="170" r="54" fill="none" stroke="rgba(167, 243, 208, 0.32)" stroke-width="1.5" />
+          <circle cx="170" cy="170" r="168" fill="url(#dialSoftGlow)" />
         </svg>
 
         <!-- Dynamic Radial Spoke Buttons -->
         <div id="gearSpokesHost" class="gear-spokes-host"></div>
 
-        <!-- Center Gear Hub (Tap to Close / Shows Active Status) -->
+        <!-- Live Scale Feedback Pill (Shown during pinch / radial drag zoom) -->
+        <div id="gearScaleBadge" class="gear-scale-badge hidden" aria-live="polite">100%</div>
+
+        <!-- Center Hub (Tap to Close / Shows Active Status) -->
         <button id="gearCenterCloseBtn" class="gear-center-hub" type="button" title="원형 호출 닫기">
           <span class="gch-ico">🌿</span>
           <span id="gearCenterLabel" class="gch-lbl">닫기 ✕</span>
         </button>
       </div>
 
-      <!-- Compact Control Dock right under the Gear Wheel -->
+      <!-- Minimal Style & Quick-Msg Dock (Rotation & Zoom are Direct Hand Gestures!) -->
       <div class="gear-mini-dock glass">
         <button type="button" class="dm-btn" data-ov-style="panel" title="패널형">▦</button>
         <button type="button" class="dm-btn" data-ov-style="sidebar" title="한줄형">▌</button>
-        <button type="button" class="dm-btn" data-ov-style="wheel" title="톱니형">⚙️</button>
+        <button type="button" class="dm-btn" data-ov-style="wheel" title="원형 다이얼">◎</button>
         <span class="tb-sep"></span>
-        <button type="button" id="gearSpinLeftBtn" class="icon-pill mini" title="반시계 회전">↺</button>
-        <button type="button" id="gearSpinRightBtn" class="icon-pill mini" title="시계 회전">↻</button>
-        <span class="tb-sep"></span>
-        <button type="button" id="gearSizeDownBtn" class="icon-pill mini" title="크기 축소">−</button>
-        <button type="button" id="gearSizeUpBtn" class="icon-pill mini" title="크기 확대">+</button>
         <button type="button" id="gearQuickMsgBtn" class="icon-pill mini" title="직접 메시지">💬</button>
       </div>
     </div>
@@ -427,7 +417,7 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./moti.js?v=4"></script>
-  <script src="./app.js?v=4"></script>
+  <script src="./moti.js?v=5"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>
