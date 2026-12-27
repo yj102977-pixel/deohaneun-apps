@@ -57,8 +57,31 @@
     return gray;
   }
 
+  // Automatic Otsu threshold so photographed, slightly shadowed or scanned JPG sheets binarize cleanly
+  function computeOtsuThreshold(gray) {
+    const hist = new Int32Array(256);
+    for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+    const total = gray.length;
+    let sum = 0;
+    for (let t = 0; t < 256; t++) sum += t * hist[t];
+    let sumB = 0, wB = 0, varMax = 0, threshold = 165;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) continue;
+      const wF = total - wB;
+      if (wF === 0) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > varMax) { varMax = between; threshold = t; }
+    }
+    return Math.max(110, Math.min(205, threshold));
+  }
+
   // 1. Detect 5-line staff systems
-  function detectStaves(gray, w, h) {
+  function detectStaves(gray, w, h, thresh) {
+    const darkLimit = thresh != null ? thresh : 165;
     const rowDark = new Float32Array(h);
     const xStart = Math.floor(w * 0.05);
     const xEnd = Math.floor(w * 0.95);
@@ -68,7 +91,7 @@
       let dark = 0;
       const off = y * w;
       for (let x = xStart; x < xEnd; x++) {
-        if (gray[off + x] < 165) dark++;
+        if (gray[off + x] < darkLimit) dark++;
       }
       rowDark[y] = dark / span;
     }
@@ -160,13 +183,16 @@
       return [left, Math.round(left + step), Math.round(left + step * 2), Math.round(left + step * 3), right];
     }
 
-    // Ensure leftmost content start exists (skip clef/key signature area)
-    if (clean[0] > w * 0.24) clean.unshift(Math.floor(w * 0.13));
+    // Ensure leftmost content start exists (skip treble clef & key signature area cleanly)
+    const clefSafeX = Math.floor(w * 0.115);
+    if (clean[0] > w * 0.24) clean.unshift(clefSafeX);
+    else if (clean[0] < clefSafeX) clean[0] = clefSafeX;
     return clean;
   }
 
-  // 3. Detect noteheads inside a single bar using staff-line suppression + connected components
-  function detectNoteheadsInBar(gray, w, h, staff, x0, x1, keyMeta) {
+  // 3. Detect noteheads inside a single bar using adaptive threshold + staff-line suppression + connected components
+  function detectNoteheadsInBar(gray, w, h, staff, x0, x1, keyMeta, thresh) {
+    const inkCut = thresh != null ? thresh : 155;
     const lg = staff.lineGap;
     const padY = Math.round(lg * 1.9);
     const y0 = Math.max(0, Math.floor(staff.top - padY));
@@ -182,11 +208,11 @@
       for (let x = 0; x < bw; x++) {
         const gx = x0 + x;
         const val = gray[gy * w + gx];
-        if (val >= 155) continue;
+        if (val >= inkCut) continue;
         if (isStaffRow) {
           // Keep ink on a staff line ONLY if pixels directly above or below are also dark (notehead body!)
-          const upDark = gy > 0 && gray[(gy - 2 >= 0 ? gy - 2 : gy - 1) * w + gx] < 160;
-          const dnDark = gy < h - 1 && gray[(gy + 2 < h ? gy + 2 : gy + 1) * w + gx] < 160;
+          const upDark = gy > 0 && gray[(gy - 2 >= 0 ? gy - 2 : gy - 1) * w + gx] < inkCut + 6;
+          const dnDark = gy < h - 1 && gray[(gy + 2 < h ? gy + 2 : gy + 1) * w + gx] < inkCut + 6;
           if (!upDark && !dnDark) continue;
         }
         bin[y * bw + x] = 1;
@@ -351,7 +377,8 @@
 
     const imgData = ctx.getImageData(0, 0, off.width, off.height);
     const gray = buildGrayscale(imgData.data, off.width, off.height);
-    const staves = detectStaves(gray, off.width, off.height);
+    const otsuThresh = computeOtsuThreshold(gray);
+    const staves = detectStaves(gray, off.width, off.height, otsuThresh);
     if (!staves.length) {
       throw new Error('오선지(5줄)를 찾지 못했습니다. 선명한 악보 이미지나 .musicxml 파일을 올려주세요.');
     }
@@ -427,8 +454,9 @@
           const bx1 = barlines[bIdx + 1] - 2;
           if (bx1 - bx0 < 24) continue;
 
-          // Notes inside this bar
-          const detectedNotes = detectNoteheadsInBar(gray, off.width, off.height, staff, bx0, bx1, keyMeta);
+          // Notes inside this bar (adaptive threshold + clef-safe left boundary)
+          const barLeftSafe = bIdx === 0 ? Math.max(bx0, Math.floor(off.width * 0.115)) : bx0;
+          const detectedNotes = detectNoteheadsInBar(gray, off.width, off.height, staff, barLeftSafe, bx1, keyMeta, otsuThresh);
 
           // Chords sitting over this bar
           const barChords = [];
