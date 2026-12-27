@@ -931,6 +931,173 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   line-height: 1.45;
 }
 
+/* ==================== SECTION BAR-RANGE BOUNDARY EDITOR ==================== */
+.range-editor-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.range-editor-panel {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 15px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.re-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 800;
+  color: #bae6fd;
+}
+.re-sec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.re-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.re-sec-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 170px;
+}
+.re-code-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffffff;
+  background: #2563eb;
+}
+.re-code-badge.c-B { background: #059669; }
+.re-code-badge.c-C { background: #7c3aed; }
+.re-code-badge.c-D { background: #d97706; }
+.re-code-badge.c-E { background: #e11d48; }
+.re-range-pill {
+  font-size: 11.5px;
+  font-weight: 850;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(125, 211, 252, 0.42);
+  color: #e0f2fe;
+}
+.re-label-input {
+  flex: 1;
+  min-width: 90px;
+  max-width: 180px;
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  color: #f8fafc !important;
+}
+.re-sec-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.re-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(167, 243, 208, 0.35);
+  background: rgba(255, 255, 255, 0.09);
+  color: #f0fdf4;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+.re-btn:hover:not(:disabled) { background: rgba(56, 189, 248, 0.25); border-color: #7dd3fc; }
+.re-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.re-btn.warn { color: #fde68a; border-color: rgba(252, 211, 77, 0.4); }
+
+.re-bar-strip-wrap {
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.re-bar-hint {
+  font-size: 11.2px;
+  color: rgba(226, 232, 240, 0.8);
+  margin-bottom: 6px;
+}
+.re-bar-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px;
+}
+.re-bar-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(37, 99, 235, 0.24);
+  color: #f8fafc;
+  cursor: pointer;
+  font-family: inherit;
+}
+.re-bar-chip.sec-B { background: rgba(5, 150, 105, 0.28); border-color: rgba(110, 231, 183, 0.45); }
+.re-bar-chip.sec-C { background: rgba(124, 58, 237, 0.28); border-color: rgba(196, 181, 253, 0.45); }
+.re-bar-chip.sec-D { background: rgba(217, 119, 6, 0.28); border-color: rgba(252, 211, 77, 0.45); }
+.re-bar-chip.sec-E { background: rgba(225, 29, 72, 0.28); border-color: rgba(253, 164, 175, 0.45); }
+.re-bar-chip .bc-num { font-size: 9.5px; font-weight: 800; opacity: 0.78; }
+.re-bar-chip .bc-ch { font-size: 11px; font-weight: 900; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.re-bar-chip .bc-sec { font-size: 9.5px; font-weight: 900; color: #bae6fd; margin-top: 1px; }
+.re-split-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  border-radius: 7px;
+  border: 1px dashed rgba(125, 211, 252, 0.35);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(186, 230, 253, 0.8);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  padding: 0;
+}
+.re-split-btn.is-boundary {
+  border-style: solid;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.32);
+  color: #ffffff;
+}
+
 /* ==================== SETTINGS TAB ==================== */
 .settings-card h2 { margin: 0 0 16px; font-size: 18px; font-weight: 850; }
 .setting-block { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }

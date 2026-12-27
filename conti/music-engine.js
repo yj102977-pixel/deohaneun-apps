@@ -547,11 +547,15 @@
     sections.forEach((sec, secIdx) => {
       const bars = Array.isArray(sec.bars) ? sec.bars : [];
       if (!bars.length) return;
+      const startBar = runningBarNum;
+      const endBar = runningBarNum + bars.length - 1;
+      const rangeText = startBar === endBar ? `${startBar}마디` : `${startBar}~${endBar}마디 (${bars.length}마디)`;
       layoutBlocks.push({
         type: 'sectionHeader',
         y: cursorY,
         code: sec.code || String.fromCharCode(65 + secIdx),
-        label: sec.label || ''
+        label: sec.label || '',
+        rangeText
       });
       cursorY += sectionHeaderH;
 
@@ -636,6 +640,7 @@
             <rect x="${marginX}" y="${blk.y}" width="30" height="22" rx="6" fill="${isInForm ? '#1d4ed8' : '#334155'}"/>
             <text x="${marginX + 15}" y="${blk.y + 15.5}" text-anchor="middle" font-size="13.5" font-weight="900" fill="#ffffff" font-family="-apple-system, sans-serif">${escapeXml(blk.code)}</text>
             <text x="${marginX + 39}" y="${blk.y + 15.5}" font-size="13" font-weight="800" fill="#1e293b" font-family="-apple-system, 'Apple SD Gothic Neo', sans-serif">${escapeXml(blk.label || ('구간 ' + blk.code))}</text>
+            <text x="${W - marginX}" y="${blk.y + 15}" text-anchor="end" font-size="11.2" font-weight="750" fill="#64748b" font-family="-apple-system, 'Apple SD Gothic Neo', sans-serif">${escapeXml(blk.rangeText || '')}</text>
           </g>
         `);
         continue;

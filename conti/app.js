@@ -20,6 +20,7 @@
 
   let playingSheetIdx = -1;
   let playingPreview = false;
+  const openRangeEditors = new Set();
 
   // ========================================================================
   // State
@@ -918,6 +919,113 @@
           <button type="button" class="sf-btn preset" data-action="sf-preset" data-scope="${scope}" data-idx="${idx}" data-preset="A B A B C B">ABABCB</button>
         </div>
       </div>
+      ${renderSectionRangeEditorHtml(song, idx, scope)}
+    `;
+  }
+
+  function renderSectionRangeEditorHtml(song, idx, scope) {
+    const sections = Array.isArray(song.sections) ? song.sections : [];
+    const totalBars = sections.reduce((sum, s) => sum + ((s.bars || []).length), 0);
+    if (totalBars < 2) return '';
+
+    const key = `${scope}:${idx}`;
+    const isOpen = openRangeEditors.has(key);
+    let cursor = 1;
+    const summaryTags = sections.map((s) => {
+      const len = (s.bars || []).length;
+      const start = cursor;
+      const end = cursor + len - 1;
+      cursor += len;
+      return `${escapeHtml(s.code)}:${start === end ? start : `${start}~${end}`}`;
+    }).join(' · ');
+
+    const toggleBtn = `
+      <div class="range-editor-toggle-row">
+        <span class="mk-saved-hint">📐 현재 구간 범위: <b>${summaryTags}마디</b></span>
+        <button type="button" class="btn-glass-xs" data-action="toggle-range-editor" data-scope="${scope}" data-idx="${idx}">
+          ${isOpen ? '▲ 구간 범위 닫기' : '📐 A/B 구간 범위 수정'}
+        </button>
+      </div>
+    `;
+    if (!isOpen) return toggleBtn;
+
+    const orig = M.normalizeKeyId(song.originalKey || 'C');
+    const cur = M.normalizeKeyId(song.currentKey || orig);
+    cursor = 1;
+    const rowsHtml = sections.map((sec, sIdx) => {
+      const len = (sec.bars || []).length;
+      const start = cursor;
+      const end = cursor + len - 1;
+      cursor += len;
+      const rangeStr = start === end ? `${start}마디` : `${start}~${end}마디 (${len}마디)`;
+      const prevLen = sIdx > 0 ? (sections[sIdx - 1].bars || []).length : 0;
+      const nextLen = sIdx < sections.length - 1 ? (sections[sIdx + 1].bars || []).length : 0;
+      const codeCls = `c-${String(sec.code || 'A').charAt(0).toUpperCase()}`;
+
+      return `
+        <div class="re-sec-row">
+          <div class="re-sec-row-left">
+            <span class="re-code-badge ${escapeHtml(codeCls)}">${escapeHtml(sec.code)}</span>
+            <span class="re-range-pill">${escapeHtml(rangeStr)}</span>
+            <input type="text" class="re-label-input" value="${escapeHtml(sec.label || '')}" placeholder="구간 이름"
+              data-action="input-sec-label" data-scope="${scope}" data-idx="${idx}" data-sidx="${sIdx}" />
+          </div>
+          <div class="re-sec-actions">
+            ${sIdx > 0 ? `
+              <button type="button" class="re-btn" data-action="shift-boundary" data-scope="${scope}" data-idx="${idx}" data-bidx="${sIdx}" data-dir="-1"
+                ${prevLen <= 1 ? 'disabled' : ''} title="${escapeHtml(sections[sIdx - 1].code)} 마지막 마디를 ${escapeHtml(sec.code)}로 이동">← 앞 마디 가져오기</button>
+              <button type="button" class="re-btn" data-action="shift-boundary" data-scope="${scope}" data-idx="${idx}" data-bidx="${sIdx}" data-dir="1"
+                ${len <= 1 ? 'disabled' : ''} title="${escapeHtml(sec.code)} 첫 마디를 ${escapeHtml(sections[sIdx - 1].code)}로 보내기">앞으로 넘기기 →</button>
+              <button type="button" class="re-btn warn" data-action="merge-prev-sec" data-scope="${scope}" data-idx="${idx}" data-sidx="${sIdx}"
+                title="${escapeHtml(sections[sIdx - 1].code)} 구간과 합치기">병합</button>
+            ` : ''}
+            ${sIdx < sections.length - 1 && nextLen > 0 ? '' : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Build visual bar-by-bar strip with clickable split/merge dividers between EVERY adjacent bar
+    const flatBars = [];
+    sections.forEach((sec, sIdx) => {
+      (sec.bars || []).forEach((b, bIdx) => {
+        flatBars.push({
+          globalNum: flatBars.length + 1,
+          sIdx,
+          code: sec.code || 'A',
+          isFirstInSec: bIdx === 0 && sIdx > 0,
+          firstChord: b.chords && b.chords[0] ? M.transposeChord(b.chords[0], orig, cur) : '-'
+        });
+      });
+    });
+
+    const stripItems = flatBars.map((fb, gIdx) => {
+      const divider = gIdx > 0
+        ? `<button type="button" class="re-split-btn ${fb.isFirstInSec ? 'is-boundary' : ''}"
+            data-action="toggle-bar-boundary" data-scope="${scope}" data-idx="${idx}" data-global-bar="${gIdx}"
+            title="${fb.isFirstInSec ? '경계선 합치기' : `${fb.globalNum}마디부터 새 구간으로 나누기`}">${fb.isFirstInSec ? '│' : '＋'}</button>`
+        : '';
+      const secCls = `sec-${String(fb.code || 'A').charAt(0).toUpperCase()}`;
+      return `${divider}<div class="re-bar-chip ${escapeHtml(secCls)}">
+        <span class="bc-num">${fb.globalNum}</span>
+        <span class="bc-ch">${escapeHtml(fb.firstChord)}</span>
+        <span class="bc-sec">${escapeHtml(fb.code)}</span>
+      </div>`;
+    }).join('');
+
+    return `
+      ${toggleBtn}
+      <div class="range-editor-panel no-print">
+        <div class="re-head">
+          <span>📐 A/B/C/D 구간 범위 직접 수정 (음표·가사·코드 그대로 이동)</span>
+          ${song.originalSectionsBackup ? `<button type="button" class="re-btn warn" data-action="reset-sec-ranges" data-scope="${scope}" data-idx="${idx}">↺ 원래 범위 복원</button>` : ''}
+        </div>
+        <div class="re-sec-list">${rowsHtml}</div>
+        <div class="re-bar-strip-wrap">
+          <div class="re-bar-hint">마디 사이 <b>＋</b>를 누르면 거기서부터 <b>새 구간(B/C/D)</b>으로 나뉘고, 파란 <b>│</b>를 누르면 양쪽 구간이 하나로 합쳐집니다.</div>
+          <div class="re-bar-strip">${stripItems}</div>
+        </div>
+      </div>
     `;
   }
 
@@ -1254,6 +1362,111 @@
     const tokens = M.parseSongFormTokens(song.songForm);
     tokens.pop();
     setSongForm(idx, tokens.join(' '), scope, false);
+  }
+
+  function backupOriginalSectionsOnce(song) {
+    if (!song.originalSectionsBackup && Array.isArray(song.sections)) {
+      song.originalSectionsBackup = deepClone(song.sections);
+    }
+  }
+
+  function reletterAutoSectionCodes(sections) {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    sections.forEach((sec, i) => {
+      if (!sec.customCode) {
+        sec.code = alphabet[i % alphabet.length];
+        if (!sec.label || /^구간\s+[A-Z]$/.test(sec.label) || /^[A-Z]\s*구간$/.test(sec.label)) {
+          sec.label = `${sec.code} 구간`;
+        }
+      }
+    });
+  }
+
+  function shiftSectionBoundary(idx, secIdx, dir, scope) {
+    const song = state.conti.songs[idx];
+    if (!song || !Array.isArray(song.sections)) return;
+    if (secIdx <= 0 || secIdx >= song.sections.length) return;
+    const prev = song.sections[secIdx - 1];
+    const curr = song.sections[secIdx];
+    backupOriginalSectionsOnce(song);
+
+    if (dir < 0) {
+      // Pull last bar of prev into start of curr
+      if (!prev.bars || prev.bars.length <= 1) return;
+      curr.bars.unshift(prev.bars.pop());
+    } else {
+      // Push first bar of curr into end of prev
+      if (!curr.bars || curr.bars.length <= 1) return;
+      prev.bars.push(curr.bars.shift());
+    }
+    saveLocalStorage();
+    recalcPendingChanges();
+    if (scope === 'final') renderFinalView();
+    else renderSetlist();
+    showToast(`📐 [${prev.code} / ${curr.code}] 구간 경계를 조정했습니다. (전체 발송 시 팀원 반영)`, 1900);
+  }
+
+  function mergeSectionWithPrevious(idx, secIdx, scope) {
+    const song = state.conti.songs[idx];
+    if (!song || !Array.isArray(song.sections) || secIdx <= 0 || secIdx >= song.sections.length) return;
+    backupOriginalSectionsOnce(song);
+    const prev = song.sections[secIdx - 1];
+    const curr = song.sections[secIdx];
+    prev.bars = prev.bars.concat(curr.bars || []);
+    song.sections.splice(secIdx, 1);
+    reletterAutoSectionCodes(song.sections);
+    saveLocalStorage();
+    recalcPendingChanges();
+    if (scope === 'final') renderFinalView();
+    else renderSetlist();
+    showToast(`📐 구간을 하나로 합쳤습니다.`, 1800);
+  }
+
+  function toggleBarBoundary(idx, globalBarIdx, scope) {
+    const song = state.conti.songs[idx];
+    if (!song || !Array.isArray(song.sections)) return;
+    backupOriginalSectionsOnce(song);
+
+    let cursor = 0;
+    for (let sIdx = 0; sIdx < song.sections.length; sIdx++) {
+      const sec = song.sections[sIdx];
+      const len = (sec.bars || []).length;
+      if (globalBarIdx === cursor && sIdx > 0) {
+        mergeSectionWithPrevious(idx, sIdx, scope);
+        return;
+      }
+      if (globalBarIdx > cursor && globalBarIdx < cursor + len) {
+        const localSplit = globalBarIdx - cursor;
+        const rightBars = sec.bars.splice(localSplit);
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        const newCode = alphabet[Math.min(25, song.sections.length)];
+        song.sections.splice(sIdx + 1, 0, {
+          code: newCode,
+          label: `${newCode} 구간`,
+          bars: rightBars
+        });
+        reletterAutoSectionCodes(song.sections);
+        saveLocalStorage();
+        recalcPendingChanges();
+        if (scope === 'final') renderFinalView();
+        else renderSetlist();
+        showToast(`📐 ${globalBarIdx + 1}마디부터 새 구간으로 나눴습니다!`, 1900);
+        return;
+      }
+      cursor += len;
+    }
+  }
+
+  function resetSectionRanges(idx, scope) {
+    const song = state.conti.songs[idx];
+    if (!song || !song.originalSectionsBackup) return;
+    song.sections = deepClone(song.originalSectionsBackup);
+    delete song.originalSectionsBackup;
+    saveLocalStorage();
+    recalcPendingChanges();
+    if (scope === 'final') renderFinalView();
+    else renderSetlist();
+    showToast('↺ 원래 A/B 구간 범위로 복원했습니다.', 1800);
   }
 
   function addSongFromLibraryById(id, forcedKey) {
@@ -1757,7 +1970,21 @@
         return;
       }
       if (action === 'set-key') setSongKey(idx, btn.dataset.key, scope);
-      else if (action === 'sf-append') appendSongFormToken(idx, btn.dataset.token, scope);
+      else if (action === 'toggle-range-editor') {
+        const k = `${scope}:${idx}`;
+        if (openRangeEditors.has(k)) openRangeEditors.delete(k);
+        else openRangeEditors.add(k);
+        if (scope === 'final') renderFinalView();
+        else renderSetlist();
+      } else if (action === 'shift-boundary') {
+        shiftSectionBoundary(idx, parseInt(btn.dataset.bidx, 10), parseInt(btn.dataset.dir, 10), scope);
+      } else if (action === 'merge-prev-sec') {
+        mergeSectionWithPrevious(idx, parseInt(btn.dataset.sidx, 10), scope);
+      } else if (action === 'toggle-bar-boundary') {
+        toggleBarBoundary(idx, parseInt(btn.dataset.globalBar, 10), scope);
+      } else if (action === 'reset-sec-ranges') {
+        resetSectionRanges(idx, scope);
+      } else if (action === 'sf-append') appendSongFormToken(idx, btn.dataset.token, scope);
       else if (action === 'sf-back') popSongFormToken(idx, scope);
       else if (action === 'sf-clear') setSongForm(idx, '', scope, false);
       else if (action === 'sf-preset') setSongForm(idx, btn.dataset.preset, scope, false);
@@ -1786,6 +2013,14 @@
 
       if (action === 'input-songform') {
         setSongForm(idx, inp.value, scope, true);
+      } else if (action === 'input-sec-label') {
+        const song = state.conti.songs[idx];
+        const sIdx = parseInt(inp.dataset.sidx, 10);
+        if (!song || !song.sections || !song.sections[sIdx]) return;
+        song.sections[sIdx].label = inp.value;
+        saveLocalStorage();
+        recalcPendingChanges();
+        if (scope === 'final') refreshSingleFinalSheetCanvas(idx);
       } else if (action === 'input-note') {
         const song = state.conti.songs[idx];
         if (!song) return;
@@ -1854,6 +2089,25 @@
       state.editingCustomImage = '';
       $('edSheetImageInput').value = '';
       updateEditorImagePreview();
+    });
+    // Support Ctrl+V / Cmd+V pasting a screenshot/image directly inside the Song Editor Modal
+    window.addEventListener('paste', async (e) => {
+      const modal = $('songEditorModal');
+      if (!modal || modal.classList.contains('hidden')) return;
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          try {
+            state.editingCustomImage = await compressUploadedImage(blob);
+            updateEditorImagePreview();
+            showToast('📋 클립보드 악보 이미지가 바로 첨부되었습니다!');
+          } catch (_) {}
+          break;
+        }
+      }
     });
     $('closeEditorModalBtn')?.addEventListener('click', () => $('songEditorModal').classList.add('hidden'));
     $('cancelEditorBtn')?.addEventListener('click', () => $('songEditorModal').classList.add('hidden'));
