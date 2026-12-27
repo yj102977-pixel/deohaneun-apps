@@ -1,6 +1,23 @@
-const CACHE_NAME = 'deohaneun-call-v10';
+const CACHE_NAME = 'deohaneun-call-v11';
 const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const ASSETS = ['./', './index.html', './styles.css?v=11', './app.js?v=11', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+
+async function forceClearAllBadgesAndNotifications() {
+  if (self.navigator) {
+    if (typeof self.navigator.clearAppBadge === 'function') {
+      try { await self.navigator.clearAppBadge(); } catch (_) {}
+    }
+    if (typeof self.navigator.setAppBadge === 'function') {
+      try { await self.navigator.setAppBadge(0); } catch (_) {}
+    }
+  }
+  try {
+    const notes = await self.registration.getNotifications();
+    for (const n of notes) {
+      try { n.close(); } catch (_) {}
+    }
+  } catch (_) {}
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).catch(() => {}));
@@ -9,18 +26,28 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+    (async () => {
+      const ks = await caches.keys();
+      await Promise.all(ks.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)));
+      await forceClearAllBadgesAndNotifications();
+      await self.clients.claim();
+    })()
   );
-  self.clients.claim();
 });
 
-// Network-first so mobile phones always pick up updates immediately
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'clear_badge') {
+    e.waitUntil(forceClearAllBadgesAndNotifications());
+  }
+});
+
+// Network-first with no-cache so iOS Safari never serves stale 10-minute GitHub Pages cache
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin || url.pathname.includes('/api/')) return;
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();
@@ -52,23 +79,20 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
-      let hasVisibleClient = false;
       try {
         const openClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         for (const c of openClients) {
-          if (c.visibilityState === 'visible') hasVisibleClient = true;
           c.postMessage({ type: 'push_wakeup' });
         }
       } catch (_) {}
 
-      const isTestPush = String(data.tag || '').startsWith('test-');
+      // Keep badge clean (0) on iOS so red "1" never sticks on the Home Screen icon
       if (self.navigator) {
-        if (isTestPush || hasVisibleClient) {
-          if (typeof self.navigator.clearAppBadge === 'function') {
-            try { await self.navigator.clearAppBadge(); } catch (_) {}
-          }
-        } else if (typeof self.navigator.setAppBadge === 'function') {
-          try { await self.navigator.setAppBadge(1); } catch (_) {}
+        if (typeof self.navigator.clearAppBadge === 'function') {
+          try { await self.navigator.clearAppBadge(); } catch (_) {}
+        }
+        if (typeof self.navigator.setAppBadge === 'function') {
+          try { await self.navigator.setAppBadge(0); } catch (_) {}
         }
       }
 
@@ -92,9 +116,7 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = (event.notification.data && event.notification.data.url) || './?role=staff';
   event.waitUntil(
     (async () => {
-      if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
-        try { await self.navigator.clearAppBadge(); } catch (_) {}
-      }
+      await forceClearAllBadgesAndNotifications();
       const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clientList) {
         if (client.url.includes('/call') && 'focus' in client) {

@@ -89,9 +89,11 @@
 
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js')
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
         .then((reg) => {
           swRegistration = reg;
+          reg.update().catch(() => {});
+          syncAppBadge();
           if (role === 'staff' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             registerNativeWebPush(false);
           }
@@ -1237,16 +1239,21 @@
 
   function syncAppBadge() {
     if (typeof navigator === 'undefined') return;
-    const waitingCount = (state.alerts || []).filter((a) => a.status === 'waiting').length;
-    if (document.visibilityState === 'visible' || waitingCount === 0 || role !== 'staff') {
-      if (typeof navigator.clearAppBadge === 'function') {
-        navigator.clearAppBadge().catch(() => {});
-      } else if (typeof navigator.setAppBadge === 'function') {
-        navigator.setAppBadge(0).catch(() => {});
-      }
-    } else if (typeof navigator.setAppBadge === 'function') {
-      navigator.setAppBadge(waitingCount).catch(() => {});
+    // Always clear both window & service-worker badges on iOS/Android so red "1" never sticks
+    if (typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
     }
+    if (typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(0).catch(() => {});
+    }
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'clear_badge' });
+      }
+      if (swRegistration && swRegistration.active) {
+        swRegistration.active.postMessage({ type: 'clear_badge' });
+      }
+    } catch (_) {}
   }
 
   function renderAllViews() {
@@ -1732,6 +1739,7 @@
     const handleWakeSync = () => {
       if (document.visibilityState === 'visible') {
         syncAppBadge();
+        if (swRegistration) swRegistration.update().catch(() => {});
         if (transportMode === 'cloud') {
           pollCloudRoomState(false);
           if (!cloudWsConnected || Date.now() - lastCloudActivityTs > 25000) connectCloudRealtime();
