@@ -133,12 +133,31 @@
     safeStorageSet('churchcall_buttons_v2', JSON.stringify(state.buttons));
   }
 
+  function getKstDateKey(input) {
+    const ms = input ? (typeof input === 'number' ? input : new Date(input).getTime()) : Date.now();
+    if (!Number.isFinite(ms)) return '';
+    const kst = new Date(ms + 9 * 3600 * 1000);
+    const y = kst.getUTCFullYear();
+    const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(kst.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function prunePreviousDayCompleted(alerts) {
+    const todayKey = getKstDateKey(Date.now());
+    return (alerts || []).filter((a) => {
+      if (!a) return false;
+      if (a.status === 'waiting' || a.status === 'acknowledged') return true;
+      return getKstDateKey(a.completedAt || a.createdAt) === todayKey;
+    });
+  }
+
   function loadCachedAlerts() {
     try {
       const raw = safeStorageGet('churchcall_alerts_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed.slice(0, 60);
+        if (Array.isArray(parsed)) return prunePreviousDayCompleted(parsed).slice(0, 60);
       }
     } catch {}
     return [];
@@ -865,7 +884,7 @@
     }
 
     if (Array.isArray(snap.alerts)) {
-      state.alerts = snap.alerts.slice(0, 60);
+      state.alerts = prunePreviousDayCompleted(snap.alerts).slice(0, 60);
       saveCachedAlerts();
     }
     if (Array.isArray(snap.buttons) && snap.buttons.length > 0) {
@@ -1231,6 +1250,11 @@
   }
 
   function renderAllViews() {
+    const pruned = prunePreviousDayCompleted(state.alerts || []);
+    if (pruned.length !== (state.alerts || []).length) {
+      state.alerts = pruned;
+      saveCachedAlerts();
+    }
     const waitingCount = (state.alerts || []).filter((a) => a.status === 'waiting').length;
     const badge = $('tabCallBadge');
     if (badge) {
@@ -1379,8 +1403,14 @@
 
     const list = $('monitorFeedList');
     list.innerHTML = '';
+    const todayKst = getKstDateKey(Date.now());
+    const resetBanner = document.createElement('div');
+    resetBanner.style.cssText = 'font-size:11.5px;color:rgba(167,243,208,0.82);text-align:center;margin-bottom:4px;';
+    resetBanner.textContent = `📅 오늘(${todayKst}) 00:00~24:00 기록 · 완료 목록은 매일 자정(00시) 자동 초기화`;
+    list.appendChild(resetBanner);
+
     if (!filtered.length) {
-      list.innerHTML = '<div class="empty-staff-box"><div class="empty-staff-icon">📋</div><div class="empty-staff-title">표시할 호출 내역이 없습니다</div><div class="empty-staff-sub">호출이 발생하면 이곳에서 전체 진행 상황을 폰으로 바로 확인할 수 있습니다.</div></div>';
+      list.innerHTML += '<div class="empty-staff-box"><div class="empty-staff-icon">📋</div><div class="empty-staff-title">오늘 표시할 호출 내역이 없습니다</div><div class="empty-staff-sub">호출이 발생하면 이곳에서 오늘(00~24시) 전체 진행 상황을 바로 확인할 수 있습니다.</div></div>';
       return;
     }
 
