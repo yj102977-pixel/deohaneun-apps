@@ -341,8 +341,8 @@
       rowCounts[y - y0] = dark;
     }
 
-    // Find contiguous vertical band with the highest text ink density
-    const activeThresh = Math.max(12, (xEnd - xStart) * 0.015);
+    // Find contiguous vertical band with the highest text ink density (sensitive enough for short 3-4 syllable lines!)
+    const activeThresh = Math.max(4, (xEnd - xStart) * 0.007);
     const bands = [];
     let inRun = false, bs = 0, mass = 0;
     for (let i = 0; i < rowCounts.length; i++) {
@@ -350,53 +350,54 @@
         if (!inRun) { inRun = true; bs = i; mass = 0; }
         mass += rowCounts[i];
       } else if (inRun) {
-        if (i - bs >= 5) bands.push({ top: y0 + bs, bottom: y0 + i - 1, mass });
+        if (i - bs >= 4) bands.push({ top: y0 + bs, bottom: y0 + i - 1, mass });
         inRun = false;
       }
     }
-    if (inRun && rowCounts.length - bs >= 5) {
+    if (inRun && rowCounts.length - bs >= 4) {
       bands.push({ top: y0 + bs, bottom: y0 + rowCounts.length - 1, mass });
     }
     if (!bands.length) return { top: y0, bottom: y1 };
 
-    // Choose the FIRST substantial lyric band (verse 1 directly below the staff)
-    bands.sort((a, b) => a.top - b.top);
-    const best = bands.find((b) => (b.bottom - b.top) >= 7) || bands[0];
+    // Choose the substantial lyric band directly below the staff
+    bands.sort((a, b) => b.mass - a.mass);
+    const topBand = bands[0];
     return {
-      top: Math.max(y0, best.top - 5),
-      bottom: Math.min(y1, best.bottom + 5)
+      top: Math.max(y0, topBand.top - 6),
+      bottom: Math.min(y1, topBand.bottom + 6)
     };
   }
 
-  // Crop & upscale + crisp high-contrast binarize for drastically better Tesseract Korean/Chord OCR!
+  // Crop & upscale + crisp high-contrast binarize + white border padding (prevents Tesseract edge clipping!)
   function cropUpscaledForOcr(srcCanvas, x, y, w, h, targetMinH, thresh) {
     const cx = Math.max(0, Math.floor(x));
     const cy = Math.max(0, Math.floor(y));
     const cw = Math.max(10, Math.min(srcCanvas.width - cx, Math.ceil(w)));
     const ch = Math.max(10, Math.min(srcCanvas.height - cy, Math.ceil(h)));
     const upscale = Math.max(2.0, Math.min(3.5, targetMinH / ch));
+    const pad = 16;
 
     const c = document.createElement('canvas');
-    c.width = Math.round(cw * upscale);
-    c.height = Math.round(ch * upscale);
+    c.width = Math.round(cw * upscale) + pad * 2;
+    c.height = Math.round(ch * upscale) + pad * 2;
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(srcCanvas, cx, cy, cw, ch, 0, 0, c.width, c.height);
+    ctx.drawImage(srcCanvas, cx, cy, cw, ch, pad, pad, Math.round(cw * upscale), Math.round(ch * upscale));
 
     // Crisp contrast boost so thin strokes stay clean for OCR
     const id = ctx.getImageData(0, 0, c.width, c.height);
     const d = id.data;
-    const cut = thresh != null ? thresh : 170;
+    const cut = thresh != null ? thresh : 172;
     for (let i = 0; i < d.length; i += 4) {
       const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = lum < cut ? 0 : (lum > cut + 28 ? 255 : Math.round(((lum - cut) / 28) * 255));
+      const v = lum < cut ? 0 : (lum > cut + 32 ? 255 : Math.round(((lum - cut) / 32) * 255));
       d[i] = d[i + 1] = d[i + 2] = v;
     }
     ctx.putImageData(id, 0, 0);
-    return { canvas: c, upscale };
+    return { canvas: c, upscale, pad };
   }
 
   function cleanChordToken(raw) {
@@ -445,12 +446,12 @@
     try {
       await engWorker.setParameters({
         tessedit_char_whitelist: 'ABCDEFGmMjJauidns0123456789#/b()',
-        tessedit_pageseg_mode: '11'
+        tessedit_pageseg_mode: '6' // Single horizontal chord row above staff
       });
 
       try {
         korWorker = await Tesseract.createWorker('kor', 1);
-        await korWorker.setParameters({ tessedit_pageseg_mode: '7' }); // Single text line mode — huge accuracy jump for Korean lyrics!
+        await korWorker.setParameters({ tessedit_pageseg_mode: '6' });
       } catch (_) {
         korWorker = null;
       }
@@ -463,21 +464,28 @@
           onProgress(`${sIdx + 1} / ${staves.length}단 고정밀 추출 중 (음표+코드+한글)...`);
         }
 
-        // Strict chord band strictly between previous staff lyric area and this staff top line
-        const prevBottom = sIdx > 0 ? staves[sIdx - 1].bottom + lg * 2.4 : Math.max(0, staff.top - lg * 3.0);
-        const chordTop = Math.max(prevBottom, staff.top - lg * 2.6);
-        const chordH = Math.max(lg * 1.4, (staff.top - lg * 0.15) - chordTop);
-        const chordCrop = cropUpscaledForOcr(off, 0, chordTop, off.width, chordH, 54, otsu + 8);
+        // Strict chord band strictly above this staff top line
+        const prevBottom = sIdx > 0 ? staves[sIdx - 1].bottom + lg * 2.2 : Math.max(0, staff.top - lg * 3.4);
+        const chordTop = Math.max(prevBottom, staff.top - lg * 2.9);
+        const chordH = Math.max(lg * 1.5, (staff.top - lg * 0.1) - chordTop);
+        const chordCrop = cropUpscaledForOcr(off, 0, chordTop, off.width, chordH, 60, otsu + 10);
         const chordRes = await engWorker.recognize(chordCrop.canvas);
         const chordWords = (chordRes && chordRes.data && Array.isArray(chordRes.data.words)) ? chordRes.data.words : [];
 
+        // If words bbox returned no valid chords, fall back to raw line tokens
+        let extraChordTokens = [];
+        const hasAnyValidChordWord = chordWords.some((wd) => cleanChordToken(wd.text));
+        if (!hasAnyValidChordWord && chordRes && chordRes.data && chordRes.data.text) {
+          extraChordTokens = chordRes.data.text.split(/\s+/).map(cleanChordToken).filter(Boolean);
+        }
+
         // Strict verse-1 Korean lyric row trimmed directly below staff bottom
         const nextTop = sIdx + 1 < staves.length ? staves[sIdx + 1].top - lg * 2.5 : off.height;
-        const rawLyrTop = staff.bottom + lg * 0.95;
-        const rawLyrBottom = Math.min(nextTop, staff.bottom + lg * 4.4);
+        const rawLyrTop = staff.bottom + lg * 0.85;
+        const rawLyrBottom = Math.min(nextTop, staff.bottom + lg * 4.8);
         const lyrBounds = findCleanLyricRowBounds(gray, off.width, rawLyrTop, rawLyrBottom, otsu);
         const lyrCrop = (korWorker && lyrBounds.bottom > lyrBounds.top + 4)
-          ? cropUpscaledForOcr(off, 0, lyrBounds.top, off.width, lyrBounds.bottom - lyrBounds.top, 64, otsu + 10)
+          ? cropUpscaledForOcr(off, 0, lyrBounds.top, off.width, lyrBounds.bottom - lyrBounds.top, 68, otsu + 12)
           : null;
 
         const lyricChars = [];
@@ -486,11 +494,11 @@
             const lyrRes = await korWorker.recognize(lyrCrop.canvas);
             const lyrWords = (lyrRes && lyrRes.data && Array.isArray(lyrRes.data.words)) ? lyrRes.data.words : [];
             lyrWords.forEach((wd) => {
-              if (!wd.bbox || (wd.confidence || 0) < 35) return;
+              if (!wd.bbox || (wd.confidence || 0) < 10) return;
               const txt = String(wd.text || '').replace(/[^\uAC00-\uD7A3a-zA-Z]/g, '');
               if (!txt) return;
-              const x0 = wd.bbox.x0 / lyrCrop.upscale;
-              const x1 = wd.bbox.x1 / lyrCrop.upscale;
+              const x0 = Math.max(0, (wd.bbox.x0 - lyrCrop.pad) / lyrCrop.upscale);
+              const x1 = Math.max(x0 + 4, (wd.bbox.x1 - lyrCrop.pad) / lyrCrop.upscale);
               const spanW = Math.max(1, x1 - x0);
               const chars = txt.split('');
               chars.forEach((ch, ci) => {
@@ -500,6 +508,19 @@
                 });
               });
             });
+
+            // Fallback: if words bbox came back empty, distribute Hangul syllables from raw text across staff width
+            if (lyricChars.length === 0 && lyrRes && lyrRes.data && lyrRes.data.text) {
+              const pure = lyrRes.data.text.replace(/[^\uAC00-\uD7A3]/g, '').split('');
+              const startX = barlines[0] || off.width * 0.12;
+              const endX = barlines[barlines.length - 1] || off.width * 0.94;
+              pure.forEach((ch, ci) => {
+                lyricChars.push({
+                  ch,
+                  cx: startX + ((ci + 0.5) / Math.max(1, pure.length)) * (endX - startX)
+                });
+              });
+            }
           } catch (_) {}
         }
 
@@ -512,18 +533,21 @@
           const barLeftSafe = bIdx === 0 ? Math.max(bx0, Math.floor(off.width * 0.12)) : bx0;
           const detectedNotes = detectNoteheadsByTemplate(gray, off.width, off.height, staff, barLeftSafe, bx1, keyMeta, otsu);
 
-          // Chords sitting over this bar
+          // Chords sitting over this bar (subtract white padding & allow single-letter chords down to conf 22!)
           const barChords = [];
           chordWords.forEach((wd) => {
             if (!wd.bbox) return;
-            const wcx = ((wd.bbox.x0 + wd.bbox.x1) / 2) / chordCrop.upscale;
-            if (wcx < bx0 - 10 || wcx > bx1 + 10) return;
+            const wcx = (((wd.bbox.x0 + wd.bbox.x1) / 2) - chordCrop.pad) / chordCrop.upscale;
+            if (wcx < bx0 - 12 || wcx > bx1 + 12) return;
             const c = cleanChordToken(wd.text);
             if (!c) return;
-            if ((c.length === 1 && (wd.confidence || 0) < 62) || (c.length > 1 && (wd.confidence || 0) < 46)) return;
+            if ((wd.confidence || 0) < 22) return;
             barChords.push({ x: wcx, c });
           });
           barChords.sort((a, b) => a.x - b.x);
+          if (!barChords.length && extraChordTokens[bIdx]) {
+            barChords.push({ x: bx0, c: extraChordTokens[bIdx] });
+          }
 
           // 1:1 Korean syllable-to-notehead matching (prevents piling all syllables on one note!)
           const barSyls = lyricChars
