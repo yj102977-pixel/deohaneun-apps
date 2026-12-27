@@ -509,6 +509,13 @@
 
   function startBackgroundKeepAlive() {
     if (!bgKeepAliveEnabled || role !== 'staff') return;
+    // CRITICAL iOS FIX: When Apple APNs Web Push is already active (or inside iOS Home Screen PWA),
+    // do NOT run a silent looping <audio> session! An active AVAudioSession playback lock on iOS
+    // suppresses/dampens system notification vibration & chimes!
+    if (isIOSDevice() && (nativePushSubscribed || !isIOSBrowserNotInstalled())) {
+      stopBackgroundKeepAlive();
+      return;
+    }
     if (!keepAliveAudioEl) {
       keepAliveAudioEl = document.createElement('audio');
       keepAliveAudioEl.loop = true;
@@ -632,6 +639,8 @@
         nativePushProvider = data.provider || 'Web Push';
         subscribedRoomKey = nextRoomKey;
         nativePushSubscriberCount = Number(data.subscribers || 1);
+        // Stop silent keep-alive audio once official APNs/FCM push is active so iOS never mutes haptics!
+        if (isIOSDevice()) stopBackgroundKeepAlive();
         updateAutoPushStatusUI();
         if (showFeedback) {
           showToast(`🔔 ${nativePushProvider} 공식 PWA 푸시 등록 완료! 앱을 꺼도 알림이 옵니다.`);
@@ -725,9 +734,14 @@
 
     let pushOk = false;
     if (role === 'staff') {
-      startBackgroundKeepAlive();
       if (perm === 'granted') {
         pushOk = await registerNativeWebPush(false);
+      }
+      // Only use silent-audio keep-alive fallback when official APNs/FCM push is unavailable
+      if (!pushOk && !nativePushSubscribed) {
+        startBackgroundKeepAlive();
+      } else if (isIOSDevice()) {
+        stopBackgroundKeepAlive();
       }
     }
     updateAutoPushStatusUI();
@@ -892,7 +906,7 @@
       audioCtx.resume().catch(() => {});
     }
     audioUnlocked = true;
-    if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning) {
+    if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning && !nativePushSubscribed && !isIOSDevice()) {
       startBackgroundKeepAlive();
     }
     updateAutoPushStatusUI();
@@ -936,7 +950,8 @@
     try {
       if (!appleTapticLabel && typeof document !== 'undefined') {
         const lbl = document.createElement('label');
-        lbl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none;';
+        // Keep 1x1 inside viewport (not -9999px) so iOS 17.4+ Safari fires Taptic Engine on user tap
+        lbl.style.cssText = 'position:fixed;bottom:0;right:0;width:1px;height:1px;opacity:0.01;overflow:hidden;pointer-events:none;z-index:-1;';
         const inp = document.createElement('input');
         inp.type = 'checkbox';
         inp.setAttribute('switch', '');
@@ -2036,14 +2051,20 @@
     $('staffWakeLockBtn').addEventListener('click', toggleWakeLock);
     $('staffTestSoundBtn').addEventListener('click', async () => {
       await enableAutomaticLockScreenAlerts(false);
+      triggerAppleTaptic();
       triggerDeviceVibration('urgent');
       playChime(false);
       const flash = $('flashOverlay');
       flash.classList.remove('flash-active');
       void flash.offsetWidth;
       flash.classList.add('flash-active');
-      showSystemLockNotification('더하는교회호출 · 🔔 알림·진동 테스트', '화면이 꺼져도 이렇게 잠금화면 배너와 진동·소리가 울립니다.', 'test-' + Date.now(), true);
-      showToast('🔔 알림음 + 진동 + 잠금배너 테스트 완료!');
+      if (nativePushSubscribed) {
+        showToast('🔔 3초 뒤 공식 푸시(진동)가 도착합니다! 지금 화면을 잠그고 진동을 확인해 보세요.', 3500);
+        setTimeout(() => { sendDirectSelfPushTest(); }, 3000);
+      } else {
+        showSystemLockNotification('더하는교회호출 · 🔔 알림·진동 테스트', '화면이 꺼져도 이렇게 잠금화면 배너와 진동·소리가 울립니다.', 'test-' + Date.now(), true);
+        showToast('🔔 알림음 + 진동 + 잠금배너 테스트 완료!');
+      }
     });
 
     // Settings: Room Code, Share Invites, ntfy Copy, Reset Buttons
@@ -2097,7 +2118,7 @@
           pollCloudRoomState(false);
           if (!cloudWsConnected || Date.now() - lastCloudActivityTs > 25000) connectCloudRealtime();
         }
-        if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning && audioUnlocked) {
+        if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning && audioUnlocked && !nativePushSubscribed && !isIOSDevice()) {
           startBackgroundKeepAlive();
         }
       }

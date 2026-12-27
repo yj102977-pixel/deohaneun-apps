@@ -1,6 +1,6 @@
-const CACHE_NAME = 'deohaneun-call-v15';
+const CACHE_NAME = 'deohaneun-call-v16';
 const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
-const ASSETS = ['./', './index.html', '../church-gate.js?v=1', './styles.css?v=15', './moti.css?v=15', './moti.js?v=15', './app.js?v=15', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const ASSETS = ['./', './index.html', '../church-gate.js?v=1', './styles.css?v=16', './moti.css?v=16', './moti.js?v=16', './app.js?v=16', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 async function forceClearAllBadgesAndNotifications(closeExisting = true) {
   if (self.navigator) {
@@ -81,6 +81,18 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
+      // 1. Display OS notification FIRST with clean Apple APNs/FCM defaults (no silent flag interference!)
+      await self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: './icon-192.png',
+        badge: './icon-192.png',
+        tag: 'push-' + (data.tag || Date.now()),
+        renotify: true,
+        vibrate: data.urgent ? [320, 110, 320, 110, 480] : [260, 110, 300],
+        data: { url: data.url || './?role=staff' }
+      });
+
+      // 2. Wake open clients & keep badge clean AFTER OS notification has triggered sound/haptics
       try {
         const openClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         for (const c of openClients) {
@@ -88,7 +100,6 @@ self.addEventListener('push', (event) => {
         }
       } catch (_) {}
 
-      // Keep badge clean (0) on iOS so red "1" never sticks on the Home Screen icon
       if (self.navigator) {
         if (typeof self.navigator.clearAppBadge === 'function') {
           try { await self.navigator.clearAppBadge(); } catch (_) {}
@@ -97,18 +108,6 @@ self.addEventListener('push', (event) => {
           try { await self.navigator.setAppBadge(0); } catch (_) {}
         }
       }
-
-      await self.registration.showNotification(data.title, {
-        body: data.body,
-        icon: './icon-192.png',
-        badge: './icon-192.png',
-        tag: 'push-' + (data.tag || 'churchcall-alert'),
-        renotify: true,
-        silent: false,
-        requireInteraction: true,
-        vibrate: data.urgent ? [320, 110, 320, 110, 480] : [260, 110, 300],
-        data: { url: data.url || './?role=staff' }
-      });
     })()
   );
 });
