@@ -7,12 +7,12 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="더하는콘티" />
   <meta name="theme-color" content="#0b1530" />
-  <title>더하는교회 콘티 — 실시간 찬양 악보·키 이조·송폼</title>
+  <title>더하는교회 콘티 — 실시간 찬양 악보·키 이조·송폼·자유 필기</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=1" />
+  <link rel="stylesheet" href="styles.css?v=2" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -21,27 +21,27 @@
     <div class="orb orb-3"></div>
   </div>
 
-  <!-- Role Picker Overlay (First Launch or Role Change) -->
+  <!-- Role Picker Overlay (First Launch) -->
   <div id="roleOverlay" class="role-overlay hidden">
     <div class="role-card glass">
       <div class="role-eyebrow">DEOHANEUN WORSHIP CONTI</div>
       <h1>🎼 더하는교회 콘티</h1>
-      <p class="role-sub">찬송가·CCM 검색 · 12키 자동 이조 · 악보 왼쪽 위 송폼 표기 · 인도자 전체 발송 실시간 동기화</p>
+      <p class="role-sub">찬송가·CCM 검색 · 12키 자동 이조 및 전조 검증 · 악보 왼쪽 위 송폼 · 자유 펜 필기 · 인도자 전체 발송</p>
 
       <div class="role-grid">
         <button id="pickLeaderBtn" class="role-option leader-opt" type="button">
           <div class="role-ico">🎼</div>
           <div class="role-info">
             <div class="role-title">1. 인도자용 <span class="role-tag">편집 · 전체 발송</span></div>
-            <div class="role-desc">악보 검색, 키/송폼 지정, 최종본 현장 수정 및 우측 상단 [전체 발송]으로 팀원 악보 일괄 변경</div>
+            <div class="role-desc">악보 검색, 키/송폼 지정, 최종본 현장 수정, 전조 검증 확인 후 우측 상단 [전체 발송]으로 팀원 일괄 반영</div>
           </div>
         </button>
 
         <button id="pickMemberBtn" class="role-option member-opt" type="button">
           <div class="role-ico">🎵</div>
           <div class="role-info">
-            <div class="role-title">2. 팀원용 <span class="role-tag team">실시간 악보 수신</span></div>
-            <div class="role-desc">인도자가 전체 발송한 최종본 악보(변경된 키·코드·왼쪽 위 송폼)를 실시간으로 동일하게 확인</div>
+            <div class="role-title">2. 팀원용 <span class="role-tag team">실시간 악보 · 자유 필기</span></div>
+            <div class="role-desc">인도자가 발송한 최종본 악보(전조 표기·왼쪽 위 송폼)를 실시간 수신하고 내 악보에 펜·형광펜 필기</div>
           </div>
         </button>
       </div>
@@ -75,7 +75,7 @@
 
     <!-- TOP-RIGHT BROADCAST BUTTON: STRICTLY VISIBLE ONLY IN LEADER MODE -->
     <div class="topbar-right">
-      <button id="leaderBroadcastBtn" class="broadcast-btn hidden" type="button" title="변경한 키와 송폼을 모든 팀원 악보에 일괄 발송합니다">
+      <button id="leaderBroadcastBtn" class="broadcast-btn hidden" type="button" title="전조 정확도를 확인한 뒤 모든 팀원 악보에 일괄 발송합니다">
         <span class="bc-icon">📡</span>
         <span class="bc-label">전체 발송</span>
         <span id="pendingBadge" class="pending-badge hidden">미발송</span>
@@ -96,7 +96,6 @@
   <main class="main-shell">
     <!-- TAB 1: SEARCH & CONTI BUILDER (Leader Only) -->
     <section id="tabBuilder" class="tab-panel hidden">
-      <!-- Conti Meta Card -->
       <div class="glass card meta-card">
         <div class="meta-row">
           <div class="meta-field grow">
@@ -109,7 +108,7 @@
           </div>
         </div>
         <div class="meta-hint">
-          <span>💡 아래에서 곡을 고른 뒤 <b>키(Key)</b>와 <b>송폼(ABAA 등)</b>을 정하고, 우측 상단 <b>[📡 전체 발송]</b>을 누르면 팀원 악보에 일괄 반영됩니다.</span>
+          <span>💡 곡을 고른 뒤 <b>키(Key)</b>와 <b>송폼(ABAA 등)</b>을 정하세요. 키를 바꾸면 제목 옆에 <b>(원키-변경키)</b>가 자동 표기되며, <b>[📡 전체 발송]</b> 시 모든 코드 전조를 한 번 더 자동 검증한 뒤 팀원에게 배포합니다.</span>
         </div>
       </div>
 
@@ -117,19 +116,22 @@
       <div class="glass card search-card">
         <div class="card-head">
           <h2>🔍 찬송가 · 찬양 · CCM 악보 검색</h2>
-          <button id="openNewSongModalBtn" class="btn-soft-accent" type="button">＋ 직접 곡/악보 만들기</button>
+          <button id="openNewSongModalBtn" class="btn-soft-accent" type="button">＋ 코드 붙여넣기 · 새 악보</button>
         </div>
 
         <div class="search-input-row">
-          <input id="songSearchInput" type="search" placeholder="찬송가 번호(예: 305), 제목(주 은혜임을, 은혜, 꽃들도), 사역자 검색..." />
-          <button id="onlineSearchBtn" class="btn-glass-sm" type="button">🌐 온라인 검색</button>
+          <input id="songSearchInput" type="search" placeholder="찬송가 번호(305, 79), 곡 제목(주 은혜임을, 광야를 지나며), 사역자 검색..." />
+          <button id="onlineSearchBtn" class="btn-glass-sm" type="button">🌐 온라인 전체 검색</button>
         </div>
 
         <div class="filter-chips" role="tablist">
-          <button class="chip active" data-cat="all" type="button">전체 (<span id="countAll">0</span>)</button>
-          <button class="chip" data-cat="hymn" type="button">📖 새찬송가 (오선지 음표)</button>
-          <button class="chip" data-cat="ccm" type="button">🎸 대표 CCM · 워십</button>
+          <button class="chip active" data-cat="all" type="button">기본 내장 전체 (<span id="countAll">0</span>곡)</button>
+          <button class="chip" data-cat="hymn" type="button">📖 새찬송가 (<span id="countHymn">0</span>)</button>
+          <button class="chip" data-cat="ccm" type="button">🎸 대표 CCM (<span id="countCcm">0</span>)</button>
         </div>
+
+        <!-- External Sheet Search Helper Bar (shown when searching any song) -->
+        <div id="externalSearchBar" class="ext-search-bar hidden"></div>
 
         <div id="onlineSearchStatus" class="online-status hidden"></div>
         <div id="searchResultsList" class="search-results"></div>
@@ -156,7 +158,6 @@
 
     <!-- TAB 2: FINAL SHEET MUSIC VIEW (Both Leader & Team Member) -->
     <section id="tabFinal" class="tab-panel hidden">
-      <!-- Final Header / Navigation Bar -->
       <div class="glass card final-toolbar no-print">
         <div class="final-head-top">
           <div>
@@ -170,12 +171,14 @@
           </div>
         </div>
 
-        <!-- Leader safety reminder bar -->
-        <div id="leaderFinalNotice" class="leader-stage-notice hidden">
-          <span>🎛️ <b>인도자 현장 수정 모드:</b> 아래 각 악보 밑에서 키·송폼을 바로 바꿀 수 있습니다. 미리 확인 후 <b>우측 상단 [📡 전체 발송]</b>을 눌러야 팀원 악보가 동시에 바뀝니다.</span>
+        <div class="markup-global-tip">
+          <span>✏️ <b>자유 필기 지원:</b> 인도자·팀원 모두 각 악보 위 <b>[✏️ 악보 필기 · 그림 그리기]</b>를 눌러 펜·형광펜·글씨를 자유롭게 적을 수 있습니다. (내 기기에 자동 저장되며 키가 바뀌어도 유지됩니다)</span>
         </div>
 
-        <!-- Song Jump Pills -->
+        <div id="leaderFinalNotice" class="leader-stage-notice hidden">
+          <span>🎛️ <b>인도자 현장 수정 모드:</b> 각 악보 밑에서 키·송폼을 바꾼 뒤 <b>우측 상단 [📡 전체 발송]</b>을 누르면 전조 검증을 거쳐 모든 팀원 악보가 동시에 바뀝니다.</span>
+        </div>
+
         <div id="finalJumpBar" class="jump-pills"></div>
       </div>
 
@@ -187,7 +190,7 @@
         <button id="finalGoBuilderBtn" class="btn-primary-sm hidden" type="button">🔍 곡 검색 · 콘티 작성하러 가기</button>
       </div>
 
-      <!-- Rendered Per-Song Final Sheets (Top-Left Song Form on Every Song!) -->
+      <!-- Rendered Per-Song Final Sheets (Top-Left Song Form + Title (원키-변경키) + Markup Canvas!) -->
       <div id="finalSheetsContainer" class="final-sheets-stack"></div>
     </section>
 
@@ -200,9 +203,9 @@
           <div class="setting-label">현재 사용 모드</div>
           <div class="role-switch-row">
             <button id="switchLeaderBtn" class="role-sw-btn" type="button">🎼 인도자용 (편집 · 전체 발송)</button>
-            <button id="switchMemberBtn" class="role-sw-btn" type="button">🎵 팀원용 (실시간 악보 수신)</button>
+            <button id="switchMemberBtn" class="role-sw-btn" type="button">🎵 팀원용 (실시간 악보 · 필기)</button>
           </div>
-          <p class="setting-help">혼돈을 막기 위해 우측 상단 <b>[📡 전체 발송]</b> 버튼과 키/송폼 수정 기능은 <b>인도자용</b>에서만 표시됩니다.</p>
+          <p class="setting-help">혼돈을 막기 위해 우측 상단 <b>[📡 전체 발송]</b> 버튼과 키/송폼 수정 기능은 <b>인도자용</b>에서만 표시됩니다. 악보 자유 필기·그림 기능은 인도자와 팀원 모두 사용할 수 있습니다.</p>
         </div>
 
         <div class="setting-block">
@@ -255,7 +258,25 @@
     </button>
   </nav>
 
-  <!-- Modal: Song Section (A/B/C/D), Chords & Optional Sheet Image Editor -->
+  <!-- Modal 1: Pre-Broadcast Transposition Integrity Check Modal (Leader Only) -->
+  <div id="broadcastVerifyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="verifyModalTitle">
+    <div class="modal-sheet glass">
+      <div class="modal-head">
+        <h3 id="verifyModalTitle">🛡️ 전체 발송 전 전조 검증 확인</h3>
+        <button id="closeVerifyModalBtn" class="modal-close" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="verifySummaryBanner" class="verify-summary-banner"></div>
+        <div id="verifySongsList" class="verify-songs-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="cancelVerifyBtn" class="btn-glass-sm" type="button">취소 · 다시 수정</button>
+        <button id="confirmBroadcastBtn" class="btn-primary-sm" type="button">✅ 전조 확인 완료 · 팀원 전체 발송</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Song Section (A/B/C/D), Smart Paste Chord Parser & Optional Sheet Image Editor -->
   <div id="songEditorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editorModalTitle">
     <div class="modal-sheet glass">
       <div class="modal-head">
@@ -300,17 +321,26 @@
           <input id="edSongForm" type="text" placeholder="예: A B A A" />
         </div>
 
+        <!-- Smart Paste Chords from Any Website -->
+        <div class="form-field paste-box">
+          <div class="section-editor-head">
+            <label for="edPasteChordInput">📋 웹에서 복사한 코드 자동 인식 (어떤 곡이든 바로 이조 악보 생성)</label>
+            <button id="parsePastedChordsBtn" class="btn-soft-accent" style="padding:5px 10px;font-size:11.5px;" type="button">✨ 코드 자동 분석</button>
+          </div>
+          <textarea id="edPasteChordInput" rows="3" placeholder="예:&#10;[A] D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4&#10;[B] D F#m7 | Bm7 D/A | G D/F# | Em7 A"></textarea>
+        </div>
+
         <div class="form-field">
           <div class="section-editor-head">
             <label>구간별 코드 입력 (A / B / C / D)</label>
             <button id="addSectionRowBtn" class="btn-glass-xs" type="button">＋ 구간 추가</button>
           </div>
-          <p class="field-hint">마디는 <code>|</code>로 구분하고, 한 마디에 코드 2개는 띄어쓰기로 적으세요. (예: <code>D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4</code>)</p>
+          <p class="field-hint">마디는 <code>|</code>로 구분, 한 마디에 코드 2개는 띄어쓰기 (예: <code>D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4</code>)</p>
           <div id="edSectionsContainer" class="ed-sections-list"></div>
         </div>
 
         <div class="form-field">
-          <label>선택 사항: 기존 악보 이미지 첨부 (첨부 시 이미지 + 왼쪽 위 송폼 + 자동 이조 코드띠 함께 표시)</label>
+          <label>📷 기존 악보 사진/이미지 첨부 (어떤 곡이든 이미지 악보 + 왼쪽 위 송폼 + 상단 이조 코드띠 + 펜 필기 지원)</label>
           <div class="img-upload-row">
             <input id="edSheetImageInput" type="file" accept="image/*" />
             <button id="clearSheetImageBtn" class="btn-danger-ghost hidden" type="button">이미지 제거</button>
@@ -326,12 +356,12 @@
     </div>
   </div>
 
-  <!-- Quick Sheet Preview Modal (from Search Results) -->
+  <!-- Modal 3: Quick Sheet Preview from Search Results -->
   <div id="previewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-sheet modal-wide glass">
       <div class="modal-head">
         <h3 id="previewModalTitle">악보 미리보기</h3>
-        <button id="closePreviewModalBtn" class="modal-close" type="button">✕</button>
+        <button id="closePreviewModalBtn" class="modal-close" type="button" aria-label="닫기">✕</button>
       </div>
       <div class="modal-body">
         <div id="previewKeyBar" class="key-pill-grid compact"></div>
@@ -347,8 +377,9 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="music-engine.js?v=1"></script>
-  <script src="song-library.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="music-engine.js?v=2"></script>
+  <script src="song-library.js?v=2"></script>
+  <script src="markup-layer.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

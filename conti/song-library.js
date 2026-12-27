@@ -1,12 +1,64 @@
 /**
- * LuminaConti Built-in Korean 찬송가 (Full Melody Notes) + 대표 CCM Worship Library
- * + Zero-CORS Online CCM Search (Apple Music KR JSONP)
+ * LuminaConti Expanded Worship Library (62 Built-in Korean 찬송가 + 대표 CCM)
+ * + Live Online Search for ANY Song (Apple Music KR JSONP) + Direct Web Sheet Shortcuts
  */
 (function (root) {
   'use strict';
 
+  // Helper to build clean worship lead sheets quickly from compact bar specs
+  function ccmSong(id, title, artist, originalKey, bpm, timeSignature, defaultSongForm, sectionSpecs) {
+    return {
+      id,
+      category: 'CCM',
+      title,
+      artist,
+      originalKey,
+      bpm,
+      timeSignature: timeSignature || '4/4',
+      defaultSongForm: defaultSongForm || 'A B A B C B',
+      hasMelody: false,
+      sections: sectionSpecs.map(([code, label, barStr]) => ({
+        code,
+        label,
+        bars: barStr.split('|').map((chunk, idx) => {
+          const [chordsPart, lyricPart] = chunk.split('::');
+          return {
+            chords: chordsPart.trim().split(/\s+/).filter(Boolean),
+            lyric: (lyricPart || `${idx + 1}마디`).trim()
+          };
+        })
+      }))
+    };
+  }
+
+  function hymnChordSong(hymnNo, title, engTitle, originalKey, bpm, timeSignature, sectionSpecs) {
+    return {
+      id: `hymn-${hymnNo}`,
+      category: '찬송가',
+      hymnNo,
+      title,
+      artist: `새찬송가 ${hymnNo}장${engTitle ? ' (' + engTitle + ')' : ''}`,
+      originalKey,
+      bpm,
+      timeSignature: timeSignature || '4/4',
+      defaultSongForm: 'A B A B',
+      hasMelody: false,
+      sections: sectionSpecs.map(([code, label, barStr]) => ({
+        code,
+        label,
+        bars: barStr.split('|').map((chunk, idx) => {
+          const [chordsPart, lyricPart] = chunk.split('::');
+          return {
+            chords: chordsPart.trim().split(/\s+/).filter(Boolean),
+            lyric: (lyricPart || `${idx + 1}마디`).trim()
+          };
+        })
+      }))
+    };
+  }
+
   const BUILTIN_SONGS = [
-    // ==================== 새찬송가 (실제 오선지 멜로디 음표 + 가사 + 코드) ====================
+    // ==================== 새찬송가 (10곡 실제 오선지 멜로디 음표 + 가사 + 코드) ====================
     {
       id: 'hymn-305',
       category: '찬송가',
@@ -348,595 +400,253 @@
       ]
     },
 
-    // ==================== 대표 CCM · 워십 리드시트 (조표 + 코드진행 + 송폼 A/B/C/D) ====================
-    {
-      id: 'ccm-markers-grace',
-      category: 'CCM',
-      title: '주 은혜임을',
-      artist: '마커스워십',
-      originalKey: 'D',
-      bpm: 68,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (잔잔한 피아노)',
-          bars: [
-            { chords: ['D', 'A/C#'], lyric: '1마디 · 피아노 도입' },
-            { chords: ['Bm7', 'D/A'], lyric: '2마디 · 부드럽게' },
-            { chords: ['G', 'D/F#'], lyric: '3마디 · 패드 진입' },
-            { chords: ['Em7', 'A7sus4'], lyric: '4마디 · 후렴 연결' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴 · 다이나믹 UP)',
-          bars: [
-            { chords: ['D', 'F#m7'], lyric: '후렴 1 · 찬양 고백' },
-            { chords: ['Bm7', 'D/A'], lyric: '후렴 2 · 드럼/베이스 인' },
-            { chords: ['G', 'D/F#'], lyric: '후렴 3 · 풍성하게' },
-            { chords: ['Em7', 'A'], lyric: '후렴 4 · 빌드업' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge (브릿지 · 고조)',
-          bars: [
-            { chords: ['G', 'A/G'], lyric: '브릿지 1 · 서서히 고조' },
-            { chords: ['F#m7', 'Bm7'], lyric: '브릿지 2' },
-            { chords: ['Em7', 'D/F#'], lyric: '브릿지 3 · 클라이맥스' },
-            { chords: ['G', 'A7sus4'], lyric: '후렴으로 전환' }
-          ]
-        },
-        {
-          code: 'D',
-          label: 'Outro / Tag (여운 엔딩)',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '점점 잔잔하게' },
-            { chords: ['Em7', 'A7sus4'], lyric: '리타르단도' },
-            { chords: ['Dadd9'], lyric: '마지막 코드 여운' },
-            { chords: ['D'], lyric: '종지' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-son-eunhye',
-      category: 'CCM',
-      title: '은혜',
-      artist: '손경민',
-      originalKey: 'G',
-      bpm: 70,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (1·2절)',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '1마디 · 따뜻하게' },
-            { chords: ['Em7', 'G/D'], lyric: '2마디' },
-            { chords: ['C', 'G/B'], lyric: '3마디' },
-            { chords: ['Am7', 'D7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴 · 모든 것이 은혜)',
-          bars: [
-            { chords: ['G', 'B7'], lyric: '후렴 1' },
-            { chords: ['Em7', 'G7/D'], lyric: '후렴 2' },
-            { chords: ['C', 'G/B'], lyric: '후렴 3' },
-            { chords: ['Am7', 'D7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge (클라이맥스)',
-          bars: [
-            { chords: ['C', 'D/C'], lyric: '브릿지 1' },
-            { chords: ['Bm7', 'Em7'], lyric: '브릿지 2' },
-            { chords: ['Am7', 'D7'], lyric: '브릿지 3' },
-            { chords: ['G', 'D7sus4'], lyric: '후렴 반복' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-jus-flowers',
-      category: 'CCM',
-      title: '꽃들도',
-      artist: '제이어스 (J-US)',
-      originalKey: 'G',
-      bpm: 82,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['Cadd9', 'D/C'], lyric: '1마디 · 밝고 서정적' },
-            { chords: ['Bm7', 'Em7'], lyric: '2마디' },
-            { chords: ['Am7', 'D7sus4'], lyric: '3마디' },
-            { chords: ['G', 'G7'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴)',
-          bars: [
-            { chords: ['C', 'D'], lyric: '후렴 1 · 다함께' },
-            { chords: ['Bm7', 'Em7'], lyric: '후렴 2' },
-            { chords: ['Am7', 'D7'], lyric: '후렴 3' },
-            { chords: ['G', 'G/B'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['C', 'G/B'], lyric: '브릿지 1' },
-            { chords: ['Am7', 'D'], lyric: '브릿지 2' },
-            { chords: ['Bm7', 'Em7'], lyric: '브릿지 3' },
-            { chords: ['Am7', 'D7sus4'], lyric: '후렴 연결' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-markers-calling',
-      category: 'CCM',
-      title: '부르신 곳에서',
-      artist: '마커스워십',
-      originalKey: 'A',
-      bpm: 74,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['A', 'E/G#'], lyric: '1마디' },
-            { chords: ['F#m7', 'A/E'], lyric: '2마디' },
-            { chords: ['D', 'A/C#'], lyric: '3마디' },
-            { chords: ['Bm7', 'E7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴)',
-          bars: [
-            { chords: ['A', 'C#m7'], lyric: '후렴 1' },
-            { chords: ['F#m7', 'A/E'], lyric: '후렴 2' },
-            { chords: ['D', 'E/D'], lyric: '후렴 3' },
-            { chords: ['C#m7', 'F#m7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge (결단 고백)',
-          bars: [
-            { chords: ['D', 'E/D'], lyric: '브릿지 1' },
-            { chords: ['C#m7', 'F#m7'], lyric: '브릿지 2' },
-            { chords: ['Bm7', 'A/C#'], lyric: '브릿지 3' },
-            { chords: ['D', 'E7sus4'], lyric: '후렴 연결' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-welove-time',
-      category: 'CCM',
-      title: '시간을 뚫고',
-      artist: '위러브 (WELOVE)',
-      originalKey: 'D',
-      bpm: 112,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (모던 워십 그루브)',
-          bars: [
-            { chords: ['D', 'G/D'], lyric: '1마디 · 일렉/신스' },
-            { chords: ['Bm7', 'A'], lyric: '2마디' },
-            { chords: ['G', 'D/F#'], lyric: '3마디' },
-            { chords: ['Em7', 'Asus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴 · 풀밴드)',
-          bars: [
-            { chords: ['G', 'A'], lyric: '후렴 1 · 힘차게' },
-            { chords: ['Bm7', 'D/F#'], lyric: '후렴 2' },
-            { chords: ['G', 'A'], lyric: '후렴 3' },
-            { chords: ['D'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge (빌드업)',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '브릿지 1 · 탐 빌드업' },
-            { chords: ['Em7', 'A'], lyric: '브릿지 2' },
-            { chords: ['Bm7', 'A/C#'], lyric: '브릿지 3' },
-            { chords: ['G', 'A'], lyric: '풀밴드 폭발' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-markers-heart',
-      category: 'CCM',
-      title: '주님 마음 내게 주소서',
-      artist: '마커스워십',
-      originalKey: 'G',
-      bpm: 120,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (경쾌한 찬양)',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '1마디 · 업템포' },
-            { chords: ['Em7', 'D'], lyric: '2마디' },
-            { chords: ['C', 'G/B'], lyric: '3마디' },
-            { chords: ['Am7', 'D'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus',
-          bars: [
-            { chords: ['G', 'C'], lyric: '후렴 1' },
-            { chords: ['D', 'Em7'], lyric: '후렴 2' },
-            { chords: ['C', 'G/B'], lyric: '후렴 3' },
-            { chords: ['Am7', 'D7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['C', 'D/C'], lyric: '브릿지 1' },
-            { chords: ['Bm7', 'Em7'], lyric: '브릿지 2' },
-            { chords: ['Am7', 'G/B'], lyric: '브릿지 3' },
-            { chords: ['C', 'D'], lyric: '후렴 점프' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-markers-onlyjesus',
-      category: 'CCM',
-      title: '오직 예수뿐이네',
-      artist: '마커스워십',
-      originalKey: 'E',
-      bpm: 68,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (기도 고백)',
-          bars: [
-            { chords: ['E', 'B/D#'], lyric: '1마디' },
-            { chords: ['C#m7', 'E/B'], lyric: '2마디' },
-            { chords: ['A', 'E/G#'], lyric: '3마디' },
-            { chords: ['F#m7', 'B7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴)',
-          bars: [
-            { chords: ['E', 'G#m7'], lyric: '후렴 1' },
-            { chords: ['C#m7', 'E/B'], lyric: '후렴 2' },
-            { chords: ['A', 'B/A'], lyric: '후렴 3' },
-            { chords: ['G#m7', 'C#m7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['A', 'B/A'], lyric: '브릿지 1' },
-            { chords: ['G#m7', 'C#m7'], lyric: '브릿지 2' },
-            { chords: ['F#m7', 'E/G#'], lyric: '브릿지 3' },
-            { chords: ['A', 'B7sus4'], lyric: '후렴 연결' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-anointing-presence',
-      category: 'CCM',
-      title: '주님의 임재 앞에서',
-      artist: '어노인팅',
-      originalKey: 'A',
-      bpm: 72,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['A', 'D/A'], lyric: '1마디 · 깊은 예배' },
-            { chords: ['E/A', 'A'], lyric: '2마디' },
-            { chords: ['F#m7', 'Bm7'], lyric: '3마디' },
-            { chords: ['E7sus4', 'E7'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus',
-          bars: [
-            { chords: ['D', 'E/D'], lyric: '후렴 1' },
-            { chords: ['C#m7', 'F#m7'], lyric: '후렴 2' },
-            { chords: ['Bm7', 'E7'], lyric: '후렴 3' },
-            { chords: ['A', 'A7'], lyric: '후렴 4' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-jus-return',
-      category: 'CCM',
-      title: '여호와께 돌아가자',
-      artist: '제이어스 (J-US)',
-      originalKey: 'D',
-      bpm: 76,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['Bm7', 'G'], lyric: '1마디' },
-            { chords: ['D', 'A/C#'], lyric: '2마디' },
-            { chords: ['Bm7', 'G'], lyric: '3마디' },
-            { chords: ['Em7', 'A7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (후렴)',
-          bars: [
-            { chords: ['G', 'A/G'], lyric: '후렴 1' },
-            { chords: ['F#m7', 'Bm7'], lyric: '후렴 2' },
-            { chords: ['Em7', 'A'], lyric: '후렴 3' },
-            { chords: ['D', 'D7/F#'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '브릿지 1' },
-            { chords: ['Em7', 'A'], lyric: '브릿지 2' },
-            { chords: ['Bm7', 'A/C#'], lyric: '브릿지 3' },
-            { chords: ['G', 'Asus4'], lyric: '후렴으로' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-waymaker',
-      category: 'CCM',
-      title: 'Way Maker (길을 만드시는 분)',
-      artist: '워십 CCM',
-      originalKey: 'E',
-      bpm: 68,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['A2'], lyric: '1마디' },
-            { chords: ['E'], lyric: '2마디' },
-            { chords: ['B'], lyric: '3마디' },
-            { chords: ['C#m7'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (Way Maker)',
-          bars: [
-            { chords: ['A2'], lyric: '후렴 1 · 길을 만드시는 분' },
-            { chords: ['E'], lyric: '후렴 2' },
-            { chords: ['B'], lyric: '후렴 3' },
-            { chords: ['C#m7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge (멈추지 않으시네)',
-          bars: [
-            { chords: ['A2'], lyric: '브릿지 1 · 반복 빌드업' },
-            { chords: ['E'], lyric: '브릿지 2' },
-            { chords: ['B'], lyric: '브릿지 3' },
-            { chords: ['C#m7'], lyric: '브릿지 4' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-anointing-wholeheart',
-      category: 'CCM',
-      title: '온 맘 다해',
-      artist: '어노인팅',
-      originalKey: 'G',
-      bpm: 74,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '1마디' },
-            { chords: ['Em7', 'Bm7'], lyric: '2마디' },
-            { chords: ['C', 'G/B'], lyric: '3마디' },
-            { chords: ['Am7', 'D7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus',
-          bars: [
-            { chords: ['G', 'D/F#'], lyric: '후렴 1' },
-            { chords: ['Em7', 'G/D'], lyric: '후렴 2' },
-            { chords: ['C', 'D/C'], lyric: '후렴 3' },
-            { chords: ['Bm7', 'Em7'], lyric: '후렴 4' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-lord-i-lift',
-      category: 'CCM',
-      title: '주의 이름 높이며',
-      artist: '경배와 찬양',
-      originalKey: 'G',
-      bpm: 116,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (경쾌한 오프닝)',
-          bars: [
-            { chords: ['G', 'C'], lyric: '1마디' },
-            { chords: ['D', 'C'], lyric: '2마디' },
-            { chords: ['G', 'C'], lyric: '3마디' },
-            { chords: ['D', 'C'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus (하늘에서 이 땅에)',
-          bars: [
-            { chords: ['G', 'C'], lyric: '후렴 1' },
-            { chords: ['D', 'C'], lyric: '후렴 2' },
-            { chords: ['G', 'C'], lyric: '후렴 3' },
-            { chords: ['D', 'G'], lyric: '후렴 4' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-knows-my-name',
-      category: 'CCM',
-      title: '내 이름 아시죠',
-      artist: '워십 CCM',
-      originalKey: 'D',
-      bpm: 72,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse',
-          bars: [
-            { chords: ['D', 'A/C#'], lyric: '1마디' },
-            { chords: ['Bm7', 'F#m7'], lyric: '2마디' },
-            { chords: ['G', 'D/F#'], lyric: '3마디' },
-            { chords: ['Em7', 'A7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus',
-          bars: [
-            { chords: ['D', 'G/B'], lyric: '후렴 1' },
-            { chords: ['A', 'D'], lyric: '후렴 2' },
-            { chords: ['G', 'D/F#'], lyric: '후렴 3' },
-            { chords: ['Em7', 'A7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['G', 'A/G'], lyric: '브릿지 1' },
-            { chords: ['F#m7', 'Bm7'], lyric: '브릿지 2' },
-            { chords: ['Em7', 'A'], lyric: '브릿지 3' },
-            { chords: ['D'], lyric: '브릿지 4' }
-          ]
-        }
-      ]
-    },
-    {
-      id: 'ccm-anointing-thanks',
-      category: 'CCM',
-      title: '감사함으로',
-      artist: '어노인팅',
-      originalKey: 'C',
-      bpm: 118,
-      timeSignature: '4/4',
-      defaultSongForm: 'A B A B C B',
-      hasMelody: false,
-      sections: [
-        {
-          code: 'A',
-          label: 'Verse (기쁨의 찬양)',
-          bars: [
-            { chords: ['C', 'G/B'], lyric: '1마디 · 신나게' },
-            { chords: ['Am7', 'C/G'], lyric: '2마디' },
-            { chords: ['F', 'C/E'], lyric: '3마디' },
-            { chords: ['Dm7', 'G7sus4'], lyric: '4마디' }
-          ]
-        },
-        {
-          code: 'B',
-          label: 'Chorus',
-          bars: [
-            { chords: ['C', 'Em7'], lyric: '후렴 1' },
-            { chords: ['Am7', 'C/G'], lyric: '후렴 2' },
-            { chords: ['F', 'G/F'], lyric: '후렴 3' },
-            { chords: ['Em7', 'Am7'], lyric: '후렴 4' }
-          ]
-        },
-        {
-          code: 'C',
-          label: 'Bridge',
-          bars: [
-            { chords: ['F', 'G'], lyric: '브릿지 1' },
-            { chords: ['Em7', 'Am7'], lyric: '브릿지 2' },
-            { chords: ['Dm7', 'G7'], lyric: '브릿지 3' },
-            { chords: ['C'], lyric: '브릿지 4' }
-          ]
-        }
-      ]
-    }
+    // ==================== 추가 주요 새찬송가 12곡 (총 22곡 찬송가) ====================
+    hymnChordSong(1, '만복의 근원 하나님', 'Doxology', 'G', 82, '4/4', [
+      ['A', '송영 전반', 'G D/F# | Em Bm | C G/B | Am7 D'],
+      ['B', '송영 후반 (아멘)', 'G D | Em C | G/D D7 | G']
+    ]),
+    hymnChordSong(9, '하늘에 가득 찬 영광의 하나님', 'Holy, Holy, Holy', 'D', 88, '4/4', [
+      ['A', '1절 전반', 'D Bm | A D | G D | A7 D'],
+      ['B', '1절 후반', 'D Bm | F#m7 Bm | G A7 | D']
+    ]),
+    hymnChordSong(21, '다 찬양하여라', 'Praise to the Lord', 'F', 102, '3/4', [
+      ['A', '절 전반', 'F C | Dm Am | Bb F/A | Gm7 C7'],
+      ['B', '절 후반', 'F Dm | Bb C7 | F/C C7 | F']
+    ]),
+    hymnChordSong(31, '찬양하라 복되신 구세주 예수', 'Praise Him! Praise Him!', 'G', 108, '6/8', [
+      ['A', '절', 'G | C G | G Em | A7 D7'],
+      ['B', '후렴', 'G C | G/D D7 | G C | G/D D7 G']
+    ]),
+    hymnChordSong(88, '내 진정 사모하는', 'Lily of the Valley', 'F', 98, '4/4', [
+      ['A', '절', 'F | Bb F | F Dm | G7 C7'],
+      ['B', '후렴', 'F Bb | F Dm | Gm7 C7 | F']
+    ]),
+    hymnChordSong(94, '주 예수보다 더 귀한 것은 없네', "I'd Rather Have Jesus", 'C', 74, '3/4', [
+      ['A', '절', 'C F | C Am | Dm7 G7 | C'],
+      ['B', '후렴', 'G7 C | F Dm | C/G G7 | C']
+    ]),
+    hymnChordSong(150, '갈보리산 위에', 'The Old Rugged Cross', 'Bb', 76, '6/8', [
+      ['A', '절', 'Bb | Eb | F7 | Bb'],
+      ['B', '후렴 (최후 승리를 얻기까지)', 'F7 | Bb | Eb | Bb/F F7 Bb']
+    ]),
+    hymnChordSong(254, '내 주의 보혈은', 'I Hear Thy Welcome Voice', 'Eb', 78, '3/4', [
+      ['A', '절', 'Eb | Ab Eb | Eb Cm | F7 Bb7'],
+      ['B', '후렴 (내가 주께로 지금 가오니)', 'Eb Ab | Eb Cm | Fm7 Bb7 | Eb']
+    ]),
+    hymnChordSong(301, '지금까지 지내온 것', 'Through All the Changing Scenes', 'D', 82, '3/4', [
+      ['A', '전반', 'D G | D A7 | Bm Em | A7 D'],
+      ['B', '후반', 'D G | F#m Bm | Em7 A7 | D']
+    ]),
+    hymnChordSong(304, '그 크신 하나님의 사랑', 'The Love of God', 'D', 80, '3/4', [
+      ['A', '절', 'D | G D | Bm E7 | A7'],
+      ['B', '후렴 (하나님 크신 사랑은)', 'G | D Bm | Em7 A7 | D']
+    ]),
+    hymnChordSong(369, '죄짐 맡은 우리 구주', 'What a Friend We Have in Jesus', 'F', 88, '4/4', [
+      ['A', '전반', 'F | Bb F | F Dm | Gm7 C7'],
+      ['B', '후반', 'F | Bb F | Bb F/C | C7 F']
+    ]),
+    hymnChordSong(413, '내 평생에 가는 길', 'It Is Well with My Soul', 'C', 74, '4/4', [
+      ['A', '절', 'C G/B | Am7 G | F Dm7 | G7 C'],
+      ['B', '후렴 (내 영혼 평안해)', 'C | G7 | C F | C/G G7 C']
+    ]),
+
+    // ==================== 대표 한국 CCM · 워십 40곡 ====================
+    ccmSong('ccm-markers-grace', '주 은혜임을', '마커스워십', 'D', 68, '4/4', 'A B A B C B', [
+      ['A', 'Verse (잔잔한 피아노)', 'D A/C#::1마디 피아노 | Bm7 D/A::2마디 부드럽게 | G D/F#::3마디 패드 | Em7 A7sus4::4마디 연결'],
+      ['B', 'Chorus (후렴 · 다이나믹 UP)', 'D F#m7::후렴 1 | Bm7 D/A::후렴 2 | G D/F#::후렴 3 | Em7 A::후렴 4'],
+      ['C', 'Bridge (브릿지 · 고조)', 'G A/G::브릿지 1 | F#m7 Bm7::브릿지 2 | Em7 D/F#::브릿지 3 | G A7sus4::후렴 전환'],
+      ['D', 'Outro / Tag', 'G D/F#::점점 잔잔 | Em7 A7sus4::리타르단도 | Dadd9::여운 | D::종지']
+    ]),
+    ccmSong('ccm-son-eunhye', '은혜', '손경민', 'G', 70, '4/4', 'A B A B C B', [
+      ['A', 'Verse (1·2절)', 'G D/F#::1마디 따뜻하게 | Em7 G/D::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus (모든 것이 은혜)', 'G B7::후렴 1 | Em7 G7/D::후렴 2 | C G/B::후렴 3 | Am7 D7::후렴 4'],
+      ['C', 'Bridge (클라이맥스)', 'C D/C::브릿지 1 | Bm7 Em7::브릿지 2 | Am7 D7::브릿지 3 | G D7sus4::후렴 반복']
+    ]),
+    ccmSong('ccm-jus-flowers', '꽃들도', '제이어스 (J-US)', 'G', 82, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'Cadd9 D/C::1마디 서정적 | Bm7 Em7::2마디 | Am7 D7sus4::3마디 | G G7::4마디'],
+      ['B', 'Chorus (후렴)', 'C D::후렴 1 | Bm7 Em7::후렴 2 | Am7 D7::후렴 3 | G G/B::후렴 4'],
+      ['C', 'Bridge', 'C G/B::브릿지 1 | Am7 D::브릿지 2 | Bm7 Em7::브릿지 3 | Am7 D7sus4::후렴 연결']
+    ]),
+    ccmSong('ccm-markers-calling', '부르신 곳에서', '마커스워십', 'A', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'A E/G#::1마디 | F#m7 A/E::2마디 | D A/C#::3마디 | Bm7 E7sus4::4마디'],
+      ['B', 'Chorus (후렴)', 'A C#m7::후렴 1 | F#m7 A/E::후렴 2 | D E/D::후렴 3 | C#m7 F#m7::후렴 4'],
+      ['C', 'Bridge (결단 고백)', 'D E/D::브릿지 1 | C#m7 F#m7::브릿지 2 | Bm7 A/C#::브릿지 3 | D E7sus4::후렴 연결']
+    ]),
+    ccmSong('ccm-welove-time', '시간을 뚫고', '위러브 (WELOVE)', 'D', 112, '4/4', 'A B A B C B', [
+      ['A', 'Verse (모던 워십)', 'D G/D::1마디 | Bm7 A::2마디 | G D/F#::3마디 | Em7 Asus4::4마디'],
+      ['B', 'Chorus (풀밴드)', 'G A::후렴 1 | Bm7 D/F#::후렴 2 | G A::후렴 3 | D::후렴 4'],
+      ['C', 'Bridge (빌드업)', 'G D/F#::브릿지 1 | Em7 A::브릿지 2 | Bm7 A/C#::브릿지 3 | G A::폭발']
+    ]),
+    ccmSong('ccm-markers-heart', '주님 마음 내게 주소서', '마커스워십', 'G', 120, '4/4', 'A B A B C B', [
+      ['A', 'Verse (업템포)', 'G D/F#::1마디 | Em7 D::2마디 | C G/B::3마디 | Am7 D::4마디'],
+      ['B', 'Chorus', 'G C::후렴 1 | D Em7::후렴 2 | C G/B::후렴 3 | Am7 D7::후렴 4'],
+      ['C', 'Bridge', 'C D/C::브릿지 1 | Bm7 Em7::브릿지 2 | Am7 G/B::브릿지 3 | C D::후렴 점프']
+    ]),
+    ccmSong('ccm-markers-onlyjesus', '오직 예수뿐이네', '마커스워십', 'E', 68, '4/4', 'A B A B C B', [
+      ['A', 'Verse (기도 고백)', 'E B/D#::1마디 | C#m7 E/B::2마디 | A E/G#::3마디 | F#m7 B7sus4::4마디'],
+      ['B', 'Chorus', 'E G#m7::후렴 1 | C#m7 E/B::후렴 2 | A B/A::후렴 3 | G#m7 C#m7::후렴 4'],
+      ['C', 'Bridge', 'A B/A::브릿지 1 | G#m7 C#m7::브릿지 2 | F#m7 E/G#::브릿지 3 | A B7sus4::후렴 연결']
+    ]),
+    ccmSong('ccm-anointing-presence', '주님의 임재 앞에서', '어노인팅', 'A', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'A D/A::1마디 | E/A A::2마디 | F#m7 Bm7::3마디 | E7sus4 E7::4마디'],
+      ['B', 'Chorus', 'D E/D::후렴 1 | C#m7 F#m7::후렴 2 | Bm7 E7::후렴 3 | A A7::후렴 4']
+    ]),
+    ccmSong('ccm-jus-return', '여호와께 돌아가자', '제이어스 (J-US)', 'D', 76, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'Bm7 G::1마디 | D A/C#::2마디 | Bm7 G::3마디 | Em7 A7sus4::4마디'],
+      ['B', 'Chorus', 'G A/G::후렴 1 | F#m7 Bm7::후렴 2 | Em7 A::후렴 3 | D D7/F#::후렴 4'],
+      ['C', 'Bridge', 'G D/F#::브릿지 1 | Em7 A::브릿지 2 | Bm7 A/C#::브릿지 3 | G Asus4::후렴으로']
+    ]),
+    ccmSong('ccm-waymaker', 'Way Maker (길을 만드시는 분)', '워십 CCM', 'E', 68, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'A2::1마디 | E::2마디 | B::3마디 | C#m7::4마디'],
+      ['B', 'Chorus (Way Maker)', 'A2::후렴 1 | E::후렴 2 | B::후렴 3 | C#m7::후렴 4'],
+      ['C', 'Bridge (멈추지 않으시네)', 'A2::브릿지 1 | E::브릿지 2 | B::브릿지 3 | C#m7::브릿지 4']
+    ]),
+    ccmSong('ccm-anointing-wholeheart', '온 맘 다해', '어노인팅', 'G', 74, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 Bm7::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'G D/F#::후렴 1 | Em7 G/D::후렴 2 | C D/C::후렴 3 | Bm7 Em7::후렴 4']
+    ]),
+    ccmSong('ccm-lord-i-lift', '주의 이름 높이며', '경배와 찬양', 'G', 116, '4/4', 'A B A B', [
+      ['A', 'Verse (경쾌한 오프닝)', 'G C::1마디 | D C::2마디 | G C::3마디 | D C::4마디'],
+      ['B', 'Chorus (하늘에서 이 땅에)', 'G C::후렴 1 | D C::후렴 2 | G C::후렴 3 | D G::후렴 4']
+    ]),
+    ccmSong('ccm-knows-my-name', '내 이름 아시죠', '워십 CCM', 'D', 72, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'D A/C#::1마디 | Bm7 F#m7::2마디 | G D/F#::3마디 | Em7 A7sus4::4마디'],
+      ['B', 'Chorus', 'D G/B::후렴 1 | A D::후렴 2 | G D/F#::후렴 3 | Em7 A7::후렴 4'],
+      ['C', 'Bridge', 'G A/G::브릿지 1 | F#m7 Bm7::브릿지 2 | Em7 A::브릿지 3 | D::브릿지 4']
+    ]),
+    ccmSong('ccm-anointing-thanks', '감사함으로', '어노인팅', 'C', 118, '4/4', 'A B A B C B', [
+      ['A', 'Verse (기쁨의 찬양)', 'C G/B::1마디 | Am7 C/G::2마디 | F C/E::3마디 | Dm7 G7sus4::4마디'],
+      ['B', 'Chorus', 'C Em7::후렴 1 | Am7 C/G::후렴 2 | F G/F::후렴 3 | Em7 Am7::후렴 4'],
+      ['C', 'Bridge', 'F G::브릿지 1 | Em7 Am7::브릿지 2 | Dm7 G7::브릿지 3 | C::브릿지 4']
+    ]),
+    // --- 추가 대표 CCM 26곡 ---
+    ccmSong('ccm-markers-happy', '기뻐하며 왕께 노래 부르리', '마커스워십', 'G', 124, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G C/G::1마디 | D/G G::2마디 | Em7 C::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'G D/F#::후렴 1 | Em7 D::후렴 2 | C G/B::후렴 3 | Am7 D::후렴 4'],
+      ['C', 'Bridge', 'C D::브릿지 1 | Bm7 Em7::브릿지 2 | Am7 D::브릿지 3 | G::브릿지 4']
+    ]),
+    ccmSong('ccm-markers-always', '예수 늘 함께 하시네', '마커스워십', 'E', 66, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D#::1마디 | C#m7 E/B::2마디 | A E/G#::3마디 | F#m7 B7sus4::4마디'],
+      ['B', 'Chorus', 'A B/A::후렴 1 | G#m7 C#m7::후렴 2 | F#m7 B7::후렴 3 | E E7::후렴 4'],
+      ['C', 'Bridge', 'A B::브릿지 1 | C#m7 B/D#::브릿지 2 | E A::브릿지 3 | F#m7 B7sus4::후렴 연결']
+    ]),
+    ccmSong('ccm-markers-thatlove', '그 사랑', '마커스워십', 'G', 70, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 G/D::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'C D/C::후렴 1 | Bm7 Em7::후렴 2 | Am7 D7::후렴 3 | G G7::후렴 4'],
+      ['C', 'Bridge', 'C G/B::브릿지 1 | Am7 D::브릿지 2 | Bm7 Em7::브릿지 3 | Am7 D7sus4::후렴']
+    ]),
+    ccmSong('ccm-markers-mountain', '주님은 산 같아서', '마커스워십', 'G', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G C/G::1마디 | D/F# G::2마디 | Em7 Bm7::3마디 | C D7sus4::4마디'],
+      ['B', 'Chorus', 'G D/F#::후렴 1 | Em7 Bm7::후렴 2 | C G/B::후렴 3 | Am7 D7::후렴 4'],
+      ['C', 'Bridge', 'C D/C::브릿지 1 | Bm7 Em7::브릿지 2 | Am7 G/B::브릿지 3 | C D7sus4::후렴']
+    ]),
+    ccmSong('ccm-markers-working', '주가 일하시네', '김브라이언 / 마커스', 'G', 76, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 C::2마디 | G D/F#::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'C D/C::후렴 1 | Bm7 Em7::후렴 2 | Am7 D7::후렴 3 | G G7::후렴 4'],
+      ['C', 'Bridge', 'C D::브릿지 1 | Em7 D/F#::브릿지 2 | G C::브릿지 3 | Am7 D7sus4::후렴']
+    ]),
+    ccmSong('ccm-hiswill-wilderness', '광야를 지나며', '히즈윌 (HisWill)', 'Bb', 68, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'Bb F/A::1마디 | Gm7 Bb/F::2마디 | Eb Bb/D::3마디 | Cm7 F7sus4::4마디'],
+      ['B', 'Chorus', 'Eb F/Eb::후렴 1 | Dm7 Gm7::후렴 2 | Cm7 F7::후렴 3 | Bb Bb7::후렴 4'],
+      ['C', 'Bridge', 'Eb F::브릿지 1 | Dm7 Gm7::브릿지 2 | Cm7 Bb/D::브릿지 3 | Eb F7sus4::후렴']
+    ]),
+    ccmSong('ccm-jus-gaze', '시선', '예수전도단 / 김명선', 'C', 70, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'C G/B::1마디 | Am7 C/G::2마디 | F C/E::3마디 | Dm7 G7sus4::4마디'],
+      ['B', 'Chorus (모든 시선을 주님께)', 'F G/F::후렴 1 | Em7 Am7::후렴 2 | Dm7 G7::후렴 3 | C C7::후렴 4'],
+      ['C', 'Bridge', 'F G::브릿지 1 | Em7 Am7::브릿지 2 | Dm7 C/E::브릿지 3 | F G7sus4::후렴']
+    ]),
+    ccmSong('ccm-jus-asiam', '내 모습 이대로', '제이어스 (J-US)', 'A', 72, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'A E/G#::1마디 | F#m7 A/E::2마디 | D A/C#::3마디 | Bm7 E7sus4::4마디'],
+      ['B', 'Chorus', 'D E/D::후렴 1 | C#m7 F#m7::후렴 2 | Bm7 E7::후렴 3 | A A7::후렴 4'],
+      ['C', 'Bridge', 'D E::브릿지 1 | F#m7 E/G#::브릿지 2 | A D::브릿지 3 | Bm7 E7sus4::후렴']
+    ]),
+    ccmSong('ccm-jus-loveneverfails', '가장 높은 곳에서 (Love Never Fails)', '제이어스 (J-US)', 'C', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'C F/C::1마디 | G/B C::2마디 | Am7 F::3마디 | Dm7 G7sus4::4마디'],
+      ['B', 'Chorus', 'C G/B::후렴 1 | Am7 F::후렴 2 | C/E F::후렴 3 | Dm7 G::후렴 4'],
+      ['C', 'Bridge', 'F G::브릿지 1 | Am7 G/B::브릿지 2 | C F::브릿지 3 | Dm7 G7sus4::후렴']
+    ]),
+    ccmSong('ccm-anointing-blood', '예수 피를 힘입어', '어노인팅', 'E', 78, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D#::1마디 | C#m7 A::2마디 | E/G# A::3마디 | F#m7 B7sus4::4마디'],
+      ['B', 'Chorus', 'E B/D#::후렴 1 | C#m7 G#m7::후렴 2 | A E/G#::후렴 3 | F#m7 B::후렴 4'],
+      ['C', 'Bridge', 'A B::브릿지 1 | C#m7 B/D#::브릿지 2 | A B::브릿지 3 | E::브릿지 4']
+    ]),
+    ccmSong('ccm-anointing-worshipper', '나는 예배자입니다', '어노인팅', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 G/D::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'C D/C::후렴 1 | Bm7 Em7::후렴 2 | Am7 D7::후렴 3 | G::후렴 4']
+    ]),
+    ccmSong('ccm-anointing-fullheart', '내 마음을 가득 채운', '어노인팅', 'A', 76, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'A D/A::1마디 | E/A A::2마디 | F#m7 D::3마디 | Bm7 E7sus4::4마디'],
+      ['B', 'Chorus', 'A E/G#::후렴 1 | F#m7 C#m7::후렴 2 | D A/C#::후렴 3 | Bm7 E7::후렴 4'],
+      ['C', 'Bridge', 'D E/D::브릿지 1 | C#m7 F#m7::브릿지 2 | Bm7 E7::브릿지 3 | A::브릿지 4']
+    ]),
+    ccmSong('ccm-anointing-holyspirit', '성령이 오셨네', '어노인팅 / 김도현', 'G', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 Bm7::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus (성령이 오셨네)', 'G B7::후렴 1 | Em7 G/D::후렴 2 | C D/C::후렴 3 | Bm7 Em7::후렴 4'],
+      ['C', 'Bridge', 'Am7 D7::브릿지 1 | Bm7 Em7::브릿지 2 | Am7 D7::브릿지 3 | G::종지']
+    ]),
+    ccmSong('ccm-anointing-ourking', '예수 우리 왕이여', '어노인팅', 'D', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D A/C#::1마디 | Bm7 D/A::2마디 | G D/F#::3마디 | Em7 A7sus4::4마디'],
+      ['B', 'Chorus', 'G A/G::후렴 1 | F#m7 Bm7::후렴 2 | Em7 A7::후렴 3 | D::후렴 4']
+    ]),
+    ccmSong('ccm-ywam-fatherheart', '하나님 아버지의 마음', '예수전도단', 'G', 70, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F#::1마디 | Em7 G/D::2마디 | C G/B::3마디 | Am7 D7sus4::4마디'],
+      ['B', 'Chorus', 'G D/F#::후렴 1 | Em7 Bm7::후렴 2 | C D7::후렴 3 | G::후렴 4']
+    ]),
+    ccmSong('ccm-ywam-hope', '예수 열방의 소망', '예수전도단', 'E', 80, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D#::1마디 | C#m7 A::2마디 | E B::3마디 | A B7sus4::4마디'],
+      ['B', 'Chorus', 'E A::후렴 1 | B C#m7::후렴 2 | A E/G#::후렴 3 | F#m7 B::후렴 4'],
+      ['C', 'Bridge', 'A B/A::브릿지 1 | G#m7 C#m7::브릿지 2 | F#m7 B::브릿지 3 | E::브릿지 4']
+    ]),
+    ccmSong('ccm-ywam-heaven', '하늘 위에 주님 밖에', '예수전도단', 'A', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'A E/G#::1마디 | F#m7 C#m7::2마디 | D A/C#::3마디 | Bm7 E7sus4::4마디'],
+      ['B', 'Chorus', 'D E/D::후렴 1 | C#m7 F#m7::후렴 2 | Bm7 E7::후렴 3 | A::후렴 4']
+    ]),
+    ccmSong('ccm-ywam-untilcome', '주님 다시 오실 때까지', '고형원 / 예수전도단', 'E', 70, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D#::1마디 | C#m7 E/B::2마디 | A E/G#::3마디 | F#m7 B7sus4::4마디'],
+      ['B', 'Chorus', 'E G#m7::후렴 1 | C#m7 E/B::후렴 2 | A B/A::후렴 3 | G#m7 C#m7::후렴 4'],
+      ['C', 'Bridge', 'F#m7 B7::브릿지 1 | G#m7 C#m7::브릿지 2 | F#m7 B7::브릿지 3 | E::종지']
+    ]),
+    ccmSong('ccm-power-blood', '주의 보혈 능력있도다', '찬양팀 워십', 'G', 112, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G C::1마디 | D7 G::2마디 | G C::3마디 | D7 G::4마디'],
+      ['B', 'Chorus (주의 보혈)', 'G C::후렴 1 | D7 G::후렴 2 | G C::후렴 3 | G/D D7 G::후렴 4']
+    ]),
+    ccmSong('ccm-good-god', '좋으신 하나님', '경배와 찬양', 'F', 88, '4/4', 'A B A B', [
+      ['A', 'Verse', 'F C/E::1마디 | Dm7 F/C::2마디 | Bb F/A::3마디 | Gm7 C7sus4::4마디'],
+      ['B', 'Chorus', 'Bb C/Bb::후렴 1 | Am7 Dm7::후렴 2 | Gm7 C7::후렴 3 | F::후렴 4']
+    ]),
+    ccmSong('ccm-shout-lord', '내 구주 예수님 (Shout to the Lord)', '힐송 / 다윗의장막', 'A', 74, '4/4', 'A B A B', [
+      ['A', 'Verse', 'A E::1마디 | F#m7 E D::2마디 | A/C# D::3마디 | A/E F#m7 G D/F# E::4마디'],
+      ['B', 'Chorus (온 땅이여 주님께)', 'A F#m7::후렴 1 | D E::후렴 2 | A F#m7::후렴 3 | D E::후렴 4']
+    ]),
+    ccmSong('ccm-above-all', '모든 능력과 모든 권세 (Above All)', '워십 CCM', 'A', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'A/C# D::1마디 | E A::2마디 | A/C# D::3마디 | E A::4마디'],
+      ['B', 'Chorus (십자가 고통 당하사)', 'A Bm7::후렴 1 | E/G# A::후렴 2 | A Bm7::후렴 3 | E A::후렴 4']
+    ]),
+    ccmSong('ccm-welove-empathy', '공감하시네', '위러브 (WELOVE)', 'C', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'C G/B::1마디 | Am7 F::2마디 | C/E F::3마디 | Dm7 G7sus4::4마디'],
+      ['B', 'Chorus', 'F G/F::후렴 1 | Em7 Am7::후렴 2 | Dm7 G7::후렴 3 | C C7::후렴 4'],
+      ['C', 'Bridge', 'F G::브릿지 1 | Am7 G/B::브릿지 2 | F G::브릿지 3 | C::브릿지 4']
+    ]),
+    ccmSong('ccm-welove-love', '낮은 곳으로', '위러브 (WELOVE)', 'D', 72, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'D A/C#::1마디 | Bm7 G::2마디 | D/F# G::3마디 | Em7 A7sus4::4마디'],
+      ['B', 'Chorus', 'G A/G::후렴 1 | F#m7 Bm7::후렴 2 | Em7 A7::후렴 3 | D D7::후렴 4'],
+      ['C', 'Bridge', 'G A::브릿지 1 | Bm7 A/C#::브릿지 2 | G A::브릿지 3 | D::브릿지 4']
+    ]),
+    ccmSong('ccm-isaiah6tyone-name', '주님의 이름을 부르는 자', '아이자야씩스티원', 'G', 122, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G C::1마디 | Em7 D::2마디 | G C::3마디 | Em7 D::4마디'],
+      ['B', 'Chorus', 'C G::후렴 1 | D Em7::후렴 2 | C G::후렴 3 | D::후렴 4'],
+      ['C', 'Bridge', 'C D::브릿지 1 | Em7 G/B::브릿지 2 | C D::브릿지 3 | G::브릿지 4']
+    ]),
+    ccmSong('ccm-son-happy', '행복', '손경민 / 하니', 'C', 76, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'C G/B::1마디 | Am7 C/G::2마디 | F C/E::3마디 | Dm7 G7sus4::4마디'],
+      ['B', 'Chorus (이것이 행복이라오)', 'C E7::후렴 1 | Am7 C7/G::후렴 2 | F C/E::후렴 3 | Dm7 G7::후렴 4'],
+      ['C', 'Bridge', 'F G/F::브릿지 1 | Em7 Am7::브릿지 2 | Dm7 G7::브릿지 3 | C::종지']
+    ])
   ];
 
   function createTemplateSongFromOnline(title, artist, key = 'G', bpm = 76) {
     const M = root.LuminaMusicEngine;
     const baseKey = M ? M.normalizeKeyId(key) : 'G';
-    // Generate diatonic worship chord template in the song's key (I - V/7 - vi7 - I/5 | IV - I/3 - ii7 - V7sus4)
     const tr = (c) => (M ? M.transposeChord(c, 'C', baseKey) : c);
     return {
       id: 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
@@ -1005,23 +715,24 @@
 
   function searchLocal(query, category = 'all') {
     const q = String(query || '').trim().toLowerCase();
+    const qNoSpace = q.replace(/\s+/g, '');
     return BUILTIN_SONGS.filter((s) => {
       if (category === 'hymn' && s.category !== '찬송가') return false;
       if (category === 'ccm' && s.category !== 'CCM') return false;
       if (!q) return true;
       const hay = `${s.title} ${s.artist} ${s.category} ${s.hymnNo ? s.hymnNo + '장' : ''} ${s.originalKey}`.toLowerCase();
-      return hay.includes(q);
+      return hay.includes(q) || hay.replace(/\s+/g, '').includes(qNoSpace);
     });
   }
 
   async function searchOnlineCCM(query) {
     const q = String(query || '').trim();
     if (!q) return [];
-    const hasWorship = /ccm|찬양|워십|찬송|마커스|어노인팅|제이어스|위러브|손경민|예수전도단/i.test(q);
+    const hasWorship = /ccm|찬양|워십|찬송|마커스|어노인팅|제이어스|위러브|손경민|예수전도단|히즈윌|아이자야/i.test(q);
     const term = hasWorship ? q : `${q} CCM`;
     try {
       const data = await jsonpFetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=KR&media=music&entity=song&limit=8`
+        `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=KR&media=music&entity=song&limit=10`
       );
       const seen = new Set();
       return (data && data.results ? data.results : [])
@@ -1047,10 +758,22 @@
     }
   }
 
+  function getExternalSheetLinks(query) {
+    const q = String(query || '').trim();
+    const encNaver = encodeURIComponent(`${q} 악보 코드`);
+    const encGoogle = encodeURIComponent(`${q} 찬양 악보 코드`);
+    return {
+      naverImages: `https://search.naver.com/search.naver?where=image&query=${encNaver}`,
+      googleImages: `https://www.google.com/search?tbm=isch&q=${encGoogle}`,
+      naverWeb: `https://search.naver.com/search.naver?query=${encNaver}`
+    };
+  }
+
   root.LuminaSongLibrary = {
     BUILTIN_SONGS,
     searchLocal,
     searchOnlineCCM,
-    createTemplateSongFromOnline
+    createTemplateSongFromOnline,
+    getExternalSheetLinks
   };
 })(typeof window !== 'undefined' ? window : globalThis);

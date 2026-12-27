@@ -1,11 +1,12 @@
-const CACHE = 'deohaneun-conti-v1';
+const CACHE = 'deohaneun-conti-v2';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=1',
-  './music-engine.js?v=1',
-  './song-library.js?v=1',
-  './app.js?v=1',
+  './styles.css?v=2',
+  './music-engine.js?v=2',
+  './song-library.js?v=2',
+  './markup-layer.js?v=2',
+  './app.js?v=2',
   './manifest.json',
   './icon.svg',
   './icon-192.png',

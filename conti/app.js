@@ -1,8 +1,9 @@
 /**
- * 더하는교회 콘티 (LuminaConti) — Main Application Controller
- * - Leader (인도자용) & Team Member (팀원용) dual-role workflow
- * - Live 12-key transposition & A/B/C/D Song Form editing (in Builder & Final Sheet View)
- * - Safety-locked Top-Right [📡 전체 발송] button (Leader ONLY) -> Cloudflare Durable Object ContiRoom WebSocket
+ * 더하는교회 콘티 (LuminaConti) — Main Application Controller (v2)
+ * - 62+ Built-in Worship Library + Online Search + Web Sheet Shortcuts + Smart Chord-Paste Parser
+ * - Freehand Pen/Highlighter/Text Markup Canvas for BOTH Leader & Team Members
+ * - Title Transposition Badge "(원키-변경키)" + Pre-Broadcast Mathematical Verification Gate
+ * - Top-Right [📡 전체 발송] (Leader ONLY) -> Cloudflare Durable Object ContiRoom WebSocket
  */
 (function () {
   'use strict';
@@ -14,6 +15,7 @@
 
   const M = window.LuminaMusicEngine;
   const LIB = window.LuminaSongLibrary;
+  const MK = window.LuminaSheetMarkup;
 
   // ========================================================================
   // State
@@ -27,18 +29,15 @@
     searchQuery: '',
     searchCategory: 'all',
     onlineResults: [],
-    isSearchingOnline: false,
-    focusedSongIdx: -1, // -1 = show all songs in Final View
+    focusedSongIdx: -1,
     zoomedSheet: false,
 
-    // Local Conti (Leader edits here freely; Member mirrors published Conti)
     conti: {
       title: '주일 예배 콘티',
       worshipDate: getTodayKst(),
       songs: []
     },
 
-    // Last published snapshot on server (for Leader pending-change diff & Member display)
     published: {
       rev: 0,
       title: '',
@@ -50,8 +49,8 @@
     },
     hasPendingChanges: false,
     lastPublishedHash: '',
+    lastVerifyAudit: null,
 
-    // Live WebSocket / Polling
     ws: null,
     wsConnected: false,
     wsReconnectTimer: null,
@@ -60,8 +59,7 @@
     connectedMemberCount: 0,
     connectedLeaderCount: 0,
 
-    // Modals
-    editingSongIndex: -1, // -1 = create brand new song
+    editingSongIndex: -1,
     editingCustomImage: '',
     previewSong: null,
     previewKey: 'G'
@@ -99,7 +97,6 @@
 
   function deriveRoomKey(roomCode) {
     const clean = String(roomCode || DEFAULT_ROOM_CODE).trim().toLowerCase();
-    // Stable FNV-1a 32-bit hash + ASCII slug so Korean room codes map safely to DO keys
     let h = 2166136261;
     for (let i = 0; i < clean.length; i++) {
       h ^= clean.charCodeAt(i);
@@ -108,6 +105,10 @@
     const hex = (h >>> 0).toString(16).padStart(8, '0');
     const ascii = clean.replace(/[^a-z0-9]/g, '').slice(0, 16);
     return `conti-${ascii || 'room'}-${hex}`;
+  }
+
+  function getMarkupKeyForSong(song) {
+    return `${deriveRoomKey(state.roomCode)}::${song.uid || song.id || song.title}`;
   }
 
   function computeContiHash(contiObj) {
@@ -221,11 +222,8 @@
       }
     } catch (_) {}
 
-    if (!state.deviceId) {
-      state.deviceId = makeUid('dev');
-    }
+    if (!state.deviceId) state.deviceId = makeUid('dev');
 
-    // URL query params override role & room (?role=leader|member&room=...)
     const params = new URLSearchParams(window.location.search);
     const qRole = params.get('role');
     const qRoom = params.get('room');
@@ -247,7 +245,7 @@
   }
 
   // ========================================================================
-  // Change Diff & Pending Broadcast Detection (Leader Safety Lock)
+  // Pending Changes & Change Summary
   // ========================================================================
   function recalcPendingChanges() {
     if (state.role !== 'leader') {
@@ -263,18 +261,29 @@
   function buildChangeSummary() {
     const prevSongs = state.published.songs || [];
     const nextSongs = state.conti.songs || [];
+    const transposedTags = nextSongs
+      .map((s, idx) => {
+        const tag = M.getKeyChangeTag(s.originalKey, s.currentKey);
+        return tag ? `${idx + 1}곡 ${s.title}${tag}` : '';
+      })
+      .filter(Boolean);
+
     if (!prevSongs.length) {
-      return `새 콘티 ${nextSongs.length}곡 전체 발송`;
+      return transposedTags.length
+        ? `${nextSongs.length}곡 발송 (${transposedTags.slice(0, 2).join(', ')})`
+        : `새 콘티 ${nextSongs.length}곡 전체 발송`;
     }
+
     const diffs = [];
     nextSongs.forEach((ns, idx) => {
       const old = prevSongs.find((p) => (p.uid && p.uid === ns.uid) || (p.id === ns.id && p.title === ns.title));
+      const tag = M.getKeyChangeTag(ns.originalKey, ns.currentKey);
       if (!old) {
-        diffs.push(`${idx + 1}곡 [${ns.title}] 추가`);
+        diffs.push(`${idx + 1}곡 [${ns.title}${tag}] 추가`);
       } else {
         const sub = [];
         if (old.currentKey !== ns.currentKey) {
-          sub.push(`${M.getKeyMeta(old.currentKey).label}→${M.getKeyMeta(ns.currentKey).label}키`);
+          sub.push(tag || `${M.getKeyMeta(ns.currentKey).shortLabel}키 복귀`);
         }
         if (M.formatSongFormDisplay(old.songForm) !== M.formatSongFormDisplay(ns.songForm)) {
           sub.push(`송폼 ${M.formatSongFormDisplay(ns.songForm) || '자유'}`);
@@ -282,15 +291,18 @@
         if (sub.length) diffs.push(`${idx + 1}곡 [${ns.title}] ${sub.join(' · ')}`);
       }
     });
+
     if (!diffs.length) {
       if (prevSongs.length !== nextSongs.length) return `곡 목록 구성 변경 (${nextSongs.length}곡)`;
-      return `콘티 내용 업데이트 (${nextSongs.length}곡)`;
+      return transposedTags.length
+        ? `콘티 재발송 (${transposedTags.slice(0, 2).join(', ')})`
+        : `콘티 업데이트 (${nextSongs.length}곡)`;
     }
     return diffs.slice(0, 2).join(' / ') + (diffs.length > 2 ? ` 외 ${diffs.length - 2}건` : '');
   }
 
   // ========================================================================
-  // Real-Time Sync (Cloudflare Durable Object ContiRoom: WebSocket + HTTP Fallback)
+  // Real-Time Sync (Cloudflare Durable Object ContiRoom)
   // ========================================================================
   function disconnectRealtime() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
@@ -353,7 +365,6 @@
       scheduleReconnect();
     }
 
-    // Immediate HTTP catch-up + steady safety poll (3s if WS down, 25s heartbeat if WS up)
     fetchRoomStateHttp();
     state.pollTimer = setInterval(() => {
       if (!state.wsConnected) fetchRoomStateHttp();
@@ -399,7 +410,6 @@
     const nextRev = Number(snap.rev || 0);
     const serverSongs = Array.isArray(snap.songs) ? snap.songs : [];
 
-    // Identify which songs changed for visual highlight on Team Member screens
     const changedUids = new Set();
     if (isLiveBroadcastEvent && state.role === 'member') {
       const prevSongs = state.published.songs || [];
@@ -424,24 +434,25 @@
     }
 
     if (state.role === 'member') {
-      // Team members always mirror the latest published Conti from the leader
       if (nextRev > 0) {
+        // Double-check transposition accuracy on team member's device too!
+        const memberAudit = M.verifyContiTransposition(state.published.songs);
         state.conti = {
           title: state.published.title,
           worshipDate: state.published.worshipDate,
           songs: deepClone(state.published.songs)
         };
-      }
-      if (isLiveBroadcastEvent && nextRev > prevRev) {
-        const note = state.published.changeNote || `콘티가 업데이트되었습니다 (${serverSongs.length}곡)`;
-        showSyncBanner(`인도자가 최종본 악보를 전체 발송했습니다 — ${note}`, '📡');
-        showToast(`📡 악보 반영 완료: ${note}`, 3600);
-        renderFinalView(changedUids);
-      } else if (nextRev !== prevRev) {
-        renderFinalView();
+        if (isLiveBroadcastEvent && nextRev > prevRev) {
+          const note = state.published.changeNote || `콘티가 업데이트되었습니다 (${serverSongs.length}곡)`;
+          const verifyText = memberAudit.ok ? ' · ✅ 전조 검증 완료' : ' · ⚠️ 일부 코드 확인 필요';
+          showSyncBanner(`인도자가 최종본 악보를 전체 발송했습니다 — ${note}${verifyText}`, '📡');
+          showToast(`📡 악보 반영 완료: ${note}`, 3600);
+          renderFinalView(changedUids);
+        } else if (nextRev !== prevRev) {
+          renderFinalView();
+        }
       }
     } else if (state.role === 'leader') {
-      // If leader has empty local draft and server already has a published Conti, load it!
       if (state.conti.songs.length === 0 && serverSongs.length > 0 && !state.hasPendingChanges) {
         state.conti = {
           title: state.published.title,
@@ -467,18 +478,83 @@
     renderSettingsStatus();
   }
 
-  async function broadcastContiToTeam() {
+  // ========================================================================
+  // Pre-Broadcast Transposition Integrity Audit Gate -> Broadcast
+  // ========================================================================
+  function openBroadcastVerifyModal() {
     if (state.role !== 'leader') return;
     if (!state.conti.songs.length) {
       showToast('먼저 콘티에 곡을 1곡 이상 추가해주세요.');
       return;
     }
 
-    const btn = $('leaderBroadcastBtn');
-    if (btn) btn.disabled = true;
+    const audit = M.verifyContiTransposition(state.conti.songs);
+    state.lastVerifyAudit = audit;
+
+    const sumEl = $('verifySummaryBanner');
+    const listEl = $('verifySongsList');
+    const confirmBtn = $('confirmBroadcastBtn');
+
+    if (audit.ok) {
+      sumEl.className = 'verify-summary-banner pass';
+      sumEl.innerHTML = `✅ <b>전조 무결성 자동 검증 통과!</b><br/>총 <b>${audit.songCount}곡</b> 중 <b>${audit.transposedCount}곡 전조</b> · 코드 <b>${audit.totalChords}개</b> · 멜로디 음표 <b>${audit.totalNotes}개</b> 모두 정확하게 변환되었습니다.`;
+      confirmBtn.disabled = false;
+    } else {
+      sumEl.className = 'verify-summary-banner fail';
+      sumEl.innerHTML = `⚠️ <b>전조 검증에서 오류 ${audit.errors.length}건이 발견되어 발송을 보류했습니다.</b><br/>${audit.errors.map((e) => `• ${escapeHtml(e)}`).join('<br/>')}`;
+      confirmBtn.disabled = true;
+    }
+
+    listEl.innerHTML = audit.perSong.map((r, idx) => {
+      const keyDisplay = r.keyChanged
+        ? `<span class="title-key-tag">${escapeHtml(r.keyChangeTag)}</span>`
+        : `<span class="mini-tag">원키 ${escapeHtml(M.getKeyMeta(r.originalKey).shortLabel)}</span>`;
+      const samples = r.samplePairs.length
+        ? r.samplePairs.map((p) => (r.keyChanged ? `${p.from}→${p.to}` : p.to)).join(' · ')
+        : '코드 없음';
+      const warnHtml = r.warnings.length
+        ? `<div class="vs-warn">⚠️ ${r.warnings.map(escapeHtml).join(' ')}</div>`
+        : '';
+      return `
+        <div class="verify-song-item">
+          <div class="vs-top">
+            <div class="vs-title">${idx + 1}. ${escapeHtml(r.title)} ${keyDisplay}</div>
+            <span class="vs-status ${r.ok ? '' : 'err'}">${r.ok ? `✅ 검증됨 (코드 ${r.chordsChecked}개)` : '❌ 오류'}</span>
+          </div>
+          <div class="vs-detail">
+            <div>• 왼쪽 위 송폼: <b>${escapeHtml(r.songFormDisplay)}</b></div>
+            <div>• 코드 확인: <span class="vs-chords">${escapeHtml(samples)}</span></div>
+          </div>
+          ${warnHtml}
+        </div>
+      `;
+    }).join('');
+
+    $('broadcastVerifyModal').classList.remove('hidden');
+  }
+
+  async function executeBroadcastConti() {
+    if (state.role !== 'leader') return;
+    const audit = M.verifyContiTransposition(state.conti.songs);
+    if (!audit.ok) {
+      showToast('❌ 전조 검증 오류가 있어 발송이 중단되었습니다.', 3200);
+      return;
+    }
+
+    const confirmBtn = $('confirmBroadcastBtn');
+    const topBtn = $('leaderBroadcastBtn');
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (topBtn) topBtn.disabled = true;
 
     const roomKey = deriveRoomKey(state.roomCode);
     const changeNote = buildChangeSummary();
+
+    // Stamp verified keyChangeTag metadata onto each song before broadcast
+    const verifiedSongs = state.conti.songs.map((s) => ({
+      ...s,
+      keyChangeTag: M.getKeyChangeTag(s.originalKey, s.currentKey),
+      transpositionVerified: true
+    }));
 
     try {
       const res = await fetch(`${WORKER_HTTP}/conti/broadcast`, {
@@ -488,21 +564,19 @@
           roomKey,
           title: state.conti.title || '주일 예배 콘티',
           worshipDate: state.conti.worshipDate || getTodayKst(),
-          songs: state.conti.songs,
+          songs: verifiedSongs,
           leaderName: state.userName || '찬양 인도자',
           changeNote
         })
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || '발송 실패');
-      }
+      if (!res.ok || !data.ok) throw new Error(data.error || '발송 실패');
 
       state.published = {
         rev: data.rev || state.published.rev + 1,
         title: data.title || state.conti.title,
         worshipDate: data.worshipDate || state.conti.worshipDate,
-        songs: deepClone(data.songs || state.conti.songs),
+        songs: deepClone(data.songs || verifiedSongs),
         publishedAt: data.publishedAt || new Date().toISOString(),
         leaderName: data.leaderName || '찬양 인도자',
         changeNote: data.changeNote || changeNote
@@ -512,18 +586,21 @@
       state.hasPendingChanges = false;
       saveLocalStorage();
 
+      $('broadcastVerifyModal').classList.add('hidden');
+
       const memberInfo = state.connectedMemberCount > 0
         ? `접속 중인 팀원 ${state.connectedMemberCount}명 악보에 즉시 반영!`
         : `서버 저장 완료 (팀원이 접속하면 자동 표시됩니다)`;
-      showSyncBanner(`전체 발송 완료 (${formatKstTime(state.published.publishedAt)}) · ${changeNote} · ${memberInfo}`, '✅');
+      showSyncBanner(`전조 검증 및 전체 발송 완료 (${formatKstTime(state.published.publishedAt)}) · ${changeNote} · ${memberInfo}`, '✅');
       showToast(`📡 전체 발송 완료! ${memberInfo}`, 3200);
       renderFinalView();
       updateTopbarUI();
       renderSettingsStatus();
-    } catch (err) {
+    } catch (_) {
       showToast('전체 발송 중 오류가 발생했습니다. 네트워크를 확인해주세요.', 3200);
     } finally {
-      if (btn) btn.disabled = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      if (topBtn) topBtn.disabled = false;
     }
   }
 
@@ -565,7 +642,6 @@
       }
     }
 
-    // STRICTLY SHOW TOP-RIGHT [전체 발송] ONLY FOR LEADER!
     if (bcBtn) {
       if (state.role === 'leader') {
         bcBtn.classList.remove('hidden');
@@ -588,7 +664,6 @@
       if (navBuilder) navBuilder.classList.remove('hidden');
       if (leaderNotice) leaderNotice.classList.remove('hidden');
       if (finalGoBuilder) finalGoBuilder.classList.remove('hidden');
-      // If first-time leader with zero songs, preload 3 helpful starter worship songs
       if (state.conti.songs.length === 0 && state.published.songs.length === 0) {
         state.conti.songs = createStarterSampleSongs();
         saveLocalStorage();
@@ -640,11 +715,35 @@
     const di = $('contiDateInput');
     if (ti && ti.value !== state.conti.title) ti.value = state.conti.title || '';
     if (di && di.value !== state.conti.worshipDate) di.value = state.conti.worshipDate || getTodayKst();
-    const countAll = $('countAll');
-    if (countAll) countAll.textContent = String(LIB.BUILTIN_SONGS.length);
+
+    const hymns = LIB.BUILTIN_SONGS.filter((s) => s.category === '찬송가').length;
+    const ccms = LIB.BUILTIN_SONGS.filter((s) => s.category === 'CCM').length;
+    if ($('countAll')) $('countAll').textContent = String(LIB.BUILTIN_SONGS.length);
+    if ($('countHymn')) $('countHymn').textContent = String(hymns);
+    if ($('countCcm')) $('countCcm').textContent = String(ccms);
+  }
+
+  function renderExternalSearchBar() {
+    const bar = $('externalSearchBar');
+    if (!bar) return;
+    const q = (state.searchQuery || '').trim();
+    if (!q) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    const links = LIB.getExternalSheetLinks(q);
+    bar.classList.remove('hidden');
+    bar.innerHTML = `
+      <span>🔎 <b>"${escapeHtml(q)}"</b> 외부 악보 찾기:</span>
+      <a class="ext-link" href="${links.naverImages}" target="_blank" rel="noopener">네이버 이미지 악보</a>
+      <a class="ext-link" href="${links.googleImages}" target="_blank" rel="noopener">구글 악보 검색</a>
+      <button type="button" class="ext-link" style="cursor:pointer" data-action="quick-create-custom" data-title="${escapeHtml(q)}">＋ "${escapeHtml(q)}" 코드/이미지 바로 등록</button>
+    `;
   }
 
   function renderSearchResults() {
+    renderExternalSearchBar();
     const host = $('searchResultsList');
     if (!host) return;
 
@@ -660,14 +759,14 @@
 
     if (!combined.length) {
       host.innerHTML = `
-        <div class="empty-state" style="grid-column:1/-1;padding:20px 10px;">
-          <p>일치하는 기본 악보가 없습니다.<br/><b>[🌐 온라인 검색]</b>을 누르거나 <b>[＋ 직접 곡/악보 만들기]</b>로 바로 등록해 보세요.</p>
+        <div class="empty-state" style="grid-column:1/-1;padding:18px 10px;">
+          <p>기본 내장 ${LIB.BUILTIN_SONGS.length}곡에 없는 곡입니다.<br/><b>[🌐 온라인 전체 검색]</b>을 누르거나 위 외부 검색으로 코드/악보 사진을 찾은 뒤 <b>[＋ 코드 붙여넣기 · 새 악보]</b>로 바로 12키 이조 악보를 만들 수 있습니다.</p>
         </div>`;
       return;
     }
 
     host.innerHTML = combined.map((s) => {
-      const keyLabel = M.getKeyMeta(s.originalKey).label;
+      const keyLabel = M.getKeyMeta(s.originalKey).shortLabel;
       const badge = s.isOnlineResult
         ? `<span class="mini-tag online">온라인 CCM</span>`
         : (s.hasMelody
@@ -771,9 +870,10 @@
       const origMeta = M.getKeyMeta(song.originalKey);
       const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
       const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
+      const keyTag = M.getKeyChangeTag(song.originalKey, song.currentKey);
       const shiftLabel = delta === 0
-        ? `원키 (${origMeta.label})`
-        : `${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta}반음 이조됨)`;
+        ? `원키 (${origMeta.shortLabel})`
+        : `${origMeta.shortLabel} → ${curMeta.shortLabel} (${delta > 0 ? '+' : ''}${delta}반음 이조됨)`;
 
       return `
         <article class="conti-song-card" data-song-idx="${idx}">
@@ -781,7 +881,7 @@
             <div class="cs-num-title">
               <span class="cs-num">${idx + 1}</span>
               <div>
-                <div class="cs-title">${escapeHtml(song.title)}</div>
+                <div class="cs-title">${escapeHtml(song.title)}${keyTag ? `<span class="title-key-tag">${escapeHtml(keyTag)}</span>` : ''}</div>
                 <div class="cs-meta">${escapeHtml(song.artist || song.category)} · ${escapeHtml(song.timeSignature || '4/4')} · ♩=${song.bpm || 76}${song.customImageDataUrl ? ' · 🖼️ 이미지 악보 첨부' : ''}</div>
               </div>
             </div>
@@ -813,14 +913,15 @@
   }
 
   // ========================================================================
-  // UI Rendering — Tab 2 (Final Sheet View — Top-Left Song Form on Every Song!)
+  // UI Rendering — Tab 2 (Final Sheet View + Markup Canvas for Leader & Members)
   // ========================================================================
   function renderCustomImageSheetHtml(song, songNum) {
     const origMeta = M.getKeyMeta(song.originalKey);
     const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
     const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
+    const keyTag = M.getKeyChangeTag(song.originalKey, song.currentKey);
     const sfDisplay = M.formatSongFormDisplay(song.songForm) || '자유 진행';
-    const keySub = delta === 0 ? `원키 · ♩=${song.bpm || 76}` : `원키 ${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta})`;
+    const keySub = delta === 0 ? `원키 · ♩=${song.bpm || 76}` : `전조확인 ✓ (${delta > 0 ? '+' : ''}${delta}반음)`;
 
     const chordLines = (song.sections || []).map((sec) => {
       const trs = [];
@@ -838,7 +939,7 @@
             <strong>${escapeHtml(sfDisplay)}</strong>
           </div>
           <div class="custom-img-title">
-            <h3>${songNum}. ${escapeHtml(song.title)}</h3>
+            <h3>${songNum}. ${escapeHtml(song.title)}${keyTag ? `<span class="title-key-tag light-paper">${escapeHtml(keyTag)}</span>` : ''}</h3>
             <p>${escapeHtml(song.artist || '')}</p>
           </div>
           <div class="custom-key-corner">
@@ -887,12 +988,12 @@
     if (emptyEl) emptyEl.classList.add('hidden');
     if (state.focusedSongIdx >= songs.length) state.focusedSongIdx = -1;
 
-    // Jump Pills
     if (jumpBar) {
       const pills = [`<button type="button" class="jump-pill ${state.focusedSongIdx === -1 ? 'active' : ''}" data-action="jump-song" data-idx="-1">전체 (${songs.length}곡)</button>`];
       songs.forEach((s, i) => {
-        const kLbl = M.getKeyMeta(s.currentKey || s.originalKey).label;
-        pills.push(`<button type="button" class="jump-pill ${state.focusedSongIdx === i ? 'active' : ''}" data-action="jump-song" data-idx="${i}">${i + 1}. ${escapeHtml(s.title)} (${escapeHtml(kLbl)})</button>`);
+        const keyTag = M.getKeyChangeTag(s.originalKey, s.currentKey);
+        const kBadge = keyTag || `(${M.getKeyMeta(s.currentKey || s.originalKey).shortLabel}키)`;
+        pills.push(`<button type="button" class="jump-pill ${state.focusedSongIdx === i ? 'active' : ''}" data-action="jump-song" data-idx="${i}">${i + 1}. ${escapeHtml(s.title)} ${escapeHtml(kBadge)}</button>`);
       });
       jumpBar.innerHTML = pills.join('');
     }
@@ -906,6 +1007,7 @@
     sheetsHost.innerHTML = visibleIndices.map((idx) => {
       const song = songs[idx];
       const songNum = idx + 1;
+      const markupKey = getMarkupKeyForSong(song);
       const sheetContent = song.customImageDataUrl
         ? renderCustomImageSheetHtml(song, songNum)
         : M.renderSongSheetSVG(song, { songNumber: songNum });
@@ -915,10 +1017,9 @@
       const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
       const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
       const shiftLabel = delta === 0
-        ? `원키 (${origMeta.label})`
-        : `${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta})`;
+        ? `원키 (${origMeta.shortLabel})`
+        : `${origMeta.shortLabel}키-${curMeta.shortLabel}키 (${delta > 0 ? '+' : ''}${delta}반음)`;
 
-      // Leader-ONLY live stage adjustment panel directly beneath each final sheet!
       const leaderLivePanel = state.role === 'leader' ? `
         <div class="final-live-controls no-print">
           <div class="flc-head">
@@ -940,11 +1041,20 @@
 
       return `
         <article class="final-song-block glass ${isHighlighted ? 'just-updated' : ''}" data-final-idx="${idx}">
-          <div class="sheet-paper-frame" data-sheet-frame="${idx}">${sheetContent}</div>
+          ${MK ? MK.renderToolbarHtml(markupKey) : ''}
+          <div class="sheet-paper-frame" data-sheet-frame="${idx}">
+            <div class="sheet-markup-stage">
+              ${sheetContent}
+              <canvas class="sheet-markup-canvas" data-markup-key="${escapeHtml(markupKey)}"></canvas>
+            </div>
+          </div>
           ${leaderLivePanel}
         </article>
       `;
     }).join('');
+
+    // Mount all freehand markup canvases over freshly rendered sheets
+    if (MK) MK.mountAll(sheetsHost);
 
     if (highlightUids && highlightUids.size > 0) {
       setTimeout(() => {
@@ -953,16 +1063,21 @@
     }
   }
 
-  /**
-   * Re-renders ONLY the SVG/image inside a single final sheet card without destroying input focus!
-   */
   function refreshSingleFinalSheetCanvas(idx) {
     const frame = document.querySelector(`[data-sheet-frame="${idx}"]`);
     const song = state.conti.songs[idx];
     if (!frame || !song) return;
-    frame.innerHTML = song.customImageDataUrl
+    const markupKey = getMarkupKeyForSong(song);
+    const sheetContent = song.customImageDataUrl
       ? renderCustomImageSheetHtml(song, idx + 1)
       : M.renderSongSheetSVG(song, { songNumber: idx + 1 });
+    frame.innerHTML = `
+      <div class="sheet-markup-stage">
+        ${sheetContent}
+        <canvas class="sheet-markup-canvas" data-markup-key="${escapeHtml(markupKey)}"></canvas>
+      </div>
+    `;
+    if (MK) MK.mountAll($('finalSheetsContainer'));
   }
 
   function renderSettingsStatus() {
@@ -980,7 +1095,7 @@
   }
 
   // ========================================================================
-  // Song Mutations (Key, Song Form, Order, Add, Remove)
+  // Song Mutations
   // ========================================================================
   function setSongKey(idx, newKey, scope) {
     const song = state.conti.songs[idx];
@@ -989,12 +1104,12 @@
     saveLocalStorage();
     recalcPendingChanges();
 
-    if (scope === 'final') {
-      renderFinalView();
-    } else {
-      renderSetlist();
-    }
-    showToast(`[${song.title}] ${M.getKeyMeta(song.currentKey).label}키로 자동 이조됨 (발송 전)`, 1800);
+    if (scope === 'final') renderFinalView();
+    else renderSetlist();
+
+    const tag = M.getKeyChangeTag(song.originalKey, song.currentKey);
+    const label = tag ? `${song.title} ${tag}` : `${song.title} (원키 복귀)`;
+    showToast(`${label} 자동 이조 완료 (발송 전)`, 1800);
   }
 
   function setSongForm(idx, newForm, scope, fromTyping = false) {
@@ -1005,7 +1120,6 @@
     recalcPendingChanges();
 
     if (fromTyping) {
-      // Preserve text input cursor while live-updating the SVG top-left Song Form!
       if (scope === 'final') {
         refreshSingleFinalSheetCanvas(idx);
         const block = document.querySelector(`[data-final-idx="${idx}"]`);
@@ -1052,11 +1166,11 @@
     saveLocalStorage();
     recalcPendingChanges();
     renderSetlist();
-    showToast(`＋ [${item.title}] (${M.getKeyMeta(item.currentKey).label}키) 콘티에 추가됨`);
+    showToast(`＋ [${item.title}] (${M.getKeyMeta(item.currentKey).shortLabel}키) 콘티에 추가됨`);
   }
 
   // ========================================================================
-  // Modal: Custom Song / Section (A/B/C/D) / Chord / Sheet Image Editor
+  // Modal: Custom Song / Section / Smart Paste Chord Parser / Image Editor
   // ========================================================================
   function populateEditorKeySelect() {
     const sel = $('edOrigKey');
@@ -1097,19 +1211,20 @@
     host.appendChild(div);
   }
 
-  function openSongEditorModal(songIdx) {
+  function openSongEditorModal(songIdx, prefillTitle = '') {
     populateEditorKeySelect();
     state.editingSongIndex = songIdx;
     const isEdit = songIdx >= 0 && state.conti.songs[songIdx];
     const song = isEdit ? state.conti.songs[songIdx] : null;
 
-    $('editorModalTitle').textContent = isEdit ? `✎ [${song.title}] 구간·코드 편집` : '＋ 새 찬양 / 커스텀 악보 만들기';
-    $('edTitle').value = song ? song.title : '';
+    $('editorModalTitle').textContent = isEdit ? `✎ [${song.title}] 구간·코드 편집` : '＋ 새 찬양 / 코드 붙여넣기 · 이미지 악보';
+    $('edTitle').value = song ? song.title : prefillTitle;
     $('edArtist').value = song ? (song.artist || '') : '';
     $('edOrigKey').value = song ? M.normalizeKeyId(song.originalKey) : 'G';
     $('edBpm').value = song ? (song.bpm || 76) : 76;
     $('edTimeSig').value = song ? (song.timeSignature || '4/4') : '4/4';
     $('edSongForm').value = song ? (song.songForm || 'A B A B') : 'A B A B';
+    if ($('edPasteChordInput')) $('edPasteChordInput').value = '';
 
     const secHost = $('edSectionsContainer');
     secHost.innerHTML = '';
@@ -1128,6 +1243,27 @@
     updateEditorImagePreview();
 
     $('songEditorModal').classList.remove('hidden');
+  }
+
+  function handleParsePastedChords() {
+    const raw = ($('edPasteChordInput')?.value || '').trim();
+    if (!raw) {
+      showToast('복사한 코드 텍스트를 먼저 붙여넣어 주세요.');
+      return;
+    }
+    const parsed = M.parsePastedChordSheet(raw);
+    if (!parsed || !parsed.sections.length) {
+      showToast('인식 가능한 코드(C, D, Em7, A/C# 등)를 찾지 못했습니다.');
+      return;
+    }
+    $('edOrigKey').value = parsed.detectedKey;
+    if (parsed.songForm) $('edSongForm').value = parsed.songForm;
+    const secHost = $('edSectionsContainer');
+    secHost.innerHTML = '';
+    parsed.sections.forEach((sec) => {
+      addEditorSectionRow(sec.code, sec.label, serializeBarsToText(sec.bars));
+    });
+    showToast(`✨ ${parsed.sections.length}개 구간 · 원키 ${M.getKeyMeta(parsed.detectedKey).shortLabel}로 자동 인식했습니다!`);
   }
 
   function updateEditorImagePreview() {
@@ -1201,9 +1337,7 @@
       target.bpm = bpm;
       target.timeSignature = timeSignature;
       target.songForm = songForm;
-      // If user edited chord bars, preserve existing melody notes only when bar counts match exactly
-      const hadMelody = target.hasMelody;
-      if (hadMelody) {
+      if (target.hasMelody) {
         sections.forEach((sec, sIdx) => {
           const oldSec = target.sections[sIdx];
           if (oldSec && oldSec.bars.length === sec.bars.length) {
@@ -1244,7 +1378,7 @@
   }
 
   // ========================================================================
-  // Modal: Quick Sheet Preview from Search Results
+  // Modal: Quick Sheet Preview
   // ========================================================================
   function openPreviewModal(libId) {
     let found = LIB.BUILTIN_SONGS.find((s) => s.id === libId);
@@ -1286,10 +1420,7 @@
       : `🎵 더하는교회 찬양팀원용 실시간 악보 링크 (방: ${state.roomCode})`;
 
     if (navigator.share) {
-      try {
-        await navigator.share({ title, text, url });
-        return;
-      } catch (_) {}
+      try { await navigator.share({ title, text, url }); return; } catch (_) {}
     }
     try {
       await navigator.clipboard.writeText(url);
@@ -1303,7 +1434,6 @@
   // Event Binding
   // ========================================================================
   function bindEvents() {
-    // Role Picker Overlay
     $('pickLeaderBtn')?.addEventListener('click', () => {
       const code = ($('overlayRoomInput').value || DEFAULT_ROOM_CODE).trim();
       state.roomCode = code || DEFAULT_ROOM_CODE;
@@ -1326,16 +1456,18 @@
       connectRealtime();
     });
 
-    // Top-Right Leader Broadcast Button
-    $('leaderBroadcastBtn')?.addEventListener('click', broadcastContiToTeam);
+    // Top-Right Leader Broadcast Button -> Opens Pre-Broadcast Verification Modal!
+    $('leaderBroadcastBtn')?.addEventListener('click', openBroadcastVerifyModal);
+    $('closeVerifyModalBtn')?.addEventListener('click', () => $('broadcastVerifyModal').classList.add('hidden'));
+    $('cancelVerifyBtn')?.addEventListener('click', () => $('broadcastVerifyModal').classList.add('hidden'));
+    $('confirmBroadcastBtn')?.addEventListener('click', executeBroadcastConti);
+
     $('syncBannerClose')?.addEventListener('click', () => $('syncBanner')?.classList.add('hidden'));
 
-    // Bottom Navigation
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Meta Inputs
     $('contiTitleInput')?.addEventListener('input', (e) => {
       state.conti.title = e.target.value;
       saveLocalStorage();
@@ -1347,7 +1479,6 @@
       recalcPendingChanges();
     });
 
-    // Search & Filters
     $('songSearchInput')?.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
       renderSearchResults();
@@ -1365,6 +1496,12 @@
       });
     });
 
+    $('externalSearchBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="quick-create-custom"]');
+      if (!btn) return;
+      openSongEditorModal(-1, btn.dataset.title || '');
+    });
+
     $('onlineSearchBtn')?.addEventListener('click', async () => {
       const q = ($('songSearchInput').value || '').trim();
       if (!q) {
@@ -1372,27 +1509,23 @@
         return;
       }
       const stEl = $('onlineSearchStatus');
-      stEl.textContent = `🌐 "${q}" 온라인 CCM 검색 중...`;
+      stEl.textContent = `🌐 "${q}" 온라인 전체 곡 검색 중...`;
       stEl.classList.remove('hidden');
       const results = await LIB.searchOnlineCCM(q);
       state.onlineResults = results;
       stEl.textContent = results.length
-        ? `🌐 온라인 CCM ${results.length}곡을 찾았습니다. [＋ 콘티 추가] 후 코드를 자유롭게 수정할 수 있습니다.`
-        : `온라인 검색 결과가 없습니다. [＋ 직접 곡/악보 만들기]로 바로 등록해 보세요.`;
+        ? `🌐 온라인에서 "${q}" 관련 ${results.length}곡을 찾았습니다! [＋ 콘티 추가] 후 [✎ 구간·코드]에서 코드 붙여넣기나 이미지 첨부를 할 수 있습니다.`
+        : `온라인 검색 결과가 없습니다. 위 네이버/구글 악보 검색 또는 [＋ 코드 붙여넣기 · 새 악보]를 이용해 보세요.`;
       renderSearchResults();
     });
 
-    // Search Results Delegated Click
     $('searchResultsList')?.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
-      const action = btn.dataset.action;
-      const id = btn.dataset.id;
-      if (action === 'add-lib') addSongFromLibraryById(id);
-      if (action === 'preview-lib') openPreviewModal(id);
+      if (btn.dataset.action === 'add-lib') addSongFromLibraryById(btn.dataset.id);
+      if (btn.dataset.action === 'preview-lib') openPreviewModal(btn.dataset.id);
     });
 
-    // Builder Header Buttons
     $('openNewSongModalBtn')?.addEventListener('click', () => openSongEditorModal(-1));
     $('goFinalSheetBtn')?.addEventListener('click', () => switchTab('final'));
     $('finalGoBuilderBtn')?.addEventListener('click', () => switchTab('builder'));
@@ -1406,7 +1539,6 @@
       renderFinalView();
     });
 
-    // Final View Toolbar Buttons
     $('toggleStageZoomBtn')?.addEventListener('click', () => {
       state.zoomedSheet = !state.zoomedSheet;
       $('toggleStageZoomBtn').textContent = state.zoomedSheet ? '🔎 기본 크기' : '🔍 크게 보기';
@@ -1421,8 +1553,10 @@
       renderFinalView();
     });
 
-    // Unified Delegated Click & Input Handler for BOTH Builder Setlist & Final Sheet Live Controls
     function handleSongControlsClick(e) {
+      // Check freehand markup toolbar clicks FIRST (works for BOTH leader & team member!)
+      if (MK && MK.handleToolbarClick(e)) return;
+
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
       const action = btn.dataset.action;
@@ -1475,6 +1609,7 @@
     $('finalSheetsContainer')?.addEventListener('input', handleSongControlsInput);
 
     // Song Editor Modal
+    $('parsePastedChordsBtn')?.addEventListener('click', handleParsePastedChords);
     $('addSectionRowBtn')?.addEventListener('click', () => {
       const count = document.querySelectorAll('#edSectionsContainer .ed-sec-row').length;
       const nextCode = String.fromCharCode(65 + Math.min(25, count));
@@ -1518,7 +1653,7 @@
       saveLocalStorage();
       recalcPendingChanges();
       renderSetlist();
-      showToast(`＋ [${state.previewSong.title}] (${M.getKeyMeta(state.previewKey).label}키) 콘티에 추가됨`);
+      showToast(`＋ [${state.previewSong.title}] (${M.getKeyMeta(state.previewKey).shortLabel}키) 콘티에 추가됨`);
     });
 
     // Settings Tab
@@ -1552,7 +1687,6 @@
     $('shareMemberLinkBtn')?.addEventListener('click', () => shareRoleLink('member'));
     $('shareLeaderLinkBtn')?.addEventListener('click', () => shareRoleLink('leader'));
 
-    // Wake / Network Catch-up
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.role) {
         fetchRoomStateHttp();
@@ -1567,9 +1701,6 @@
     });
   }
 
-  // ========================================================================
-  // Service Worker Registration & Boot
-  // ========================================================================
   function registerServiceWorker() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
