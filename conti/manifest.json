@@ -1,0 +1,36 @@
+{
+  "name": "더하는교회 콘티",
+  "short_name": "더하는콘티",
+  "description": "찬송가·CCM 악보 검색, 12키 자동 이조, 송폼 표기, 인도자-팀원 실시간 전체 발송 콘티 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070b1a",
+  "theme_color": "#0b1530",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,1602 @@
+/**
+ * 더하는교회 콘티 (LuminaConti) — Main Application Controller
+ * - Leader (인도자용) & Team Member (팀원용) dual-role workflow
+ * - Live 12-key transposition & A/B/C/D Song Form editing (in Builder & Final Sheet View)
+ * - Safety-locked Top-Right [📡 전체 발송] button (Leader ONLY) -> Cloudflare Durable Object ContiRoom WebSocket
+ */
+(function () {
+  'use strict';
+
+  const WORKER_HTTP = 'https://churchcall-push.yj102977.workers.dev';
+  const WORKER_WS   = 'wss://churchcall-push.yj102977.workers.dev';
+  const STORAGE_KEY = 'deohaneun_conti_state_v1';
+  const DEFAULT_ROOM_CODE = '더하는콘티-7070';
+
+  const M = window.LuminaMusicEngine;
+  const LIB = window.LuminaSongLibrary;
+
+  // ========================================================================
+  // State
+  // ========================================================================
+  const state = {
+    role: null, // 'leader' | 'member'
+    roomCode: DEFAULT_ROOM_CODE,
+    userName: '',
+    deviceId: '',
+    activeTab: 'final',
+    searchQuery: '',
+    searchCategory: 'all',
+    onlineResults: [],
+    isSearchingOnline: false,
+    focusedSongIdx: -1, // -1 = show all songs in Final View
+    zoomedSheet: false,
+
+    // Local Conti (Leader edits here freely; Member mirrors published Conti)
+    conti: {
+      title: '주일 예배 콘티',
+      worshipDate: getTodayKst(),
+      songs: []
+    },
+
+    // Last published snapshot on server (for Leader pending-change diff & Member display)
+    published: {
+      rev: 0,
+      title: '',
+      worshipDate: '',
+      songs: [],
+      publishedAt: null,
+      leaderName: '',
+      changeNote: ''
+    },
+    hasPendingChanges: false,
+    lastPublishedHash: '',
+
+    // Live WebSocket / Polling
+    ws: null,
+    wsConnected: false,
+    wsReconnectTimer: null,
+    wsPingTimer: null,
+    pollTimer: null,
+    connectedMemberCount: 0,
+    connectedLeaderCount: 0,
+
+    // Modals
+    editingSongIndex: -1, // -1 = create brand new song
+    editingCustomImage: '',
+    previewSong: null,
+    previewKey: 'G'
+  };
+
+  // ========================================================================
+  // Utilities
+  // ========================================================================
+  function $(id) { return document.getElementById(id); }
+
+  function getTodayKst() {
+    try {
+      const kst = new Date(Date.now() + 9 * 3600 * 1000);
+      return kst.toISOString().slice(0, 10);
+    } catch (_) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function makeUid(prefix) {
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function deriveRoomKey(roomCode) {
+    const clean = String(roomCode || DEFAULT_ROOM_CODE).trim().toLowerCase();
+    // Stable FNV-1a 32-bit hash + ASCII slug so Korean room codes map safely to DO keys
+    let h = 2166136261;
+    for (let i = 0; i < clean.length; i++) {
+      h ^= clean.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const hex = (h >>> 0).toString(16).padStart(8, '0');
+    const ascii = clean.replace(/[^a-z0-9]/g, '').slice(0, 16);
+    return `conti-${ascii || 'room'}-${hex}`;
+  }
+
+  function computeContiHash(contiObj) {
+    try {
+      return JSON.stringify({
+        t: contiObj.title || '',
+        d: contiObj.worshipDate || '',
+        s: (contiObj.songs || []).map((s) => ({
+          id: s.id,
+          ti: s.title,
+          ar: s.artist,
+          ok: s.originalKey,
+          ck: s.currentKey,
+          sf: s.songForm,
+          ln: s.leaderNote || '',
+          bpm: s.bpm,
+          ts: s.timeSignature,
+          sec: s.sections,
+          img: s.customImageDataUrl ? s.customImageDataUrl.length : 0
+        }))
+      });
+    } catch (_) {
+      return String(Math.random());
+    }
+  }
+
+  function showToast(msg, durationMs = 2600) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add('hidden'), durationMs);
+  }
+
+  function showSyncBanner(text, icon = '📡') {
+    const el = $('syncBanner');
+    if (!el) return;
+    $('syncBannerIcon').textContent = icon;
+    $('syncBannerText').textContent = text;
+    el.classList.remove('hidden');
+  }
+
+  function formatKstTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function cloneLibrarySongForConti(libSong, forcedKey) {
+    const origKey = M.normalizeKeyId(libSong.originalKey || 'G');
+    const curKey = forcedKey ? M.normalizeKeyId(forcedKey) : origKey;
+    return {
+      uid: makeUid('song'),
+      id: libSong.id || makeUid('lib'),
+      category: libSong.category || 'CCM',
+      hymnNo: libSong.hymnNo || null,
+      title: libSong.title || '제목 없음',
+      artist: libSong.artist || '',
+      originalKey: origKey,
+      currentKey: curKey,
+      bpm: Number(libSong.bpm) || 76,
+      timeSignature: libSong.timeSignature || '4/4',
+      songForm: libSong.songForm || libSong.defaultSongForm || 'A B A B',
+      hasMelody: Boolean(libSong.hasMelody),
+      leaderNote: libSong.leaderNote || '',
+      customImageDataUrl: libSong.customImageDataUrl || '',
+      sections: deepClone(libSong.sections || [])
+    };
+  }
+
+  function createStarterSampleSongs() {
+    const picks = ['hymn-305', 'ccm-markers-grace', 'ccm-son-eunhye'];
+    const out = [];
+    for (const pid of picks) {
+      const found = LIB.BUILTIN_SONGS.find((s) => s.id === pid);
+      if (found) out.push(cloneLibrarySongForConti(found));
+    }
+    return out;
+  }
+
+  // ========================================================================
+  // Persistence
+  // ========================================================================
+  function loadLocalStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.deviceId) state.deviceId = saved.deviceId;
+        if (saved.role === 'leader' || saved.role === 'member') state.role = saved.role;
+        if (saved.roomCode) state.roomCode = saved.roomCode;
+        if (saved.userName) state.userName = saved.userName;
+        if (saved.conti && Array.isArray(saved.conti.songs)) {
+          state.conti = {
+            title: saved.conti.title || '주일 예배 콘티',
+            worshipDate: saved.conti.worshipDate || getTodayKst(),
+            songs: saved.conti.songs
+          };
+        }
+        if (saved.lastPublishedHash) state.lastPublishedHash = saved.lastPublishedHash;
+      }
+    } catch (_) {}
+
+    if (!state.deviceId) {
+      state.deviceId = makeUid('dev');
+    }
+
+    // URL query params override role & room (?role=leader|member&room=...)
+    const params = new URLSearchParams(window.location.search);
+    const qRole = params.get('role');
+    const qRoom = params.get('room');
+    if (qRole === 'leader' || qRole === 'member') state.role = qRole;
+    if (qRoom && qRoom.trim()) state.roomCode = qRoom.trim();
+  }
+
+  function saveLocalStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        deviceId: state.deviceId,
+        role: state.role,
+        roomCode: state.roomCode,
+        userName: state.userName,
+        conti: state.conti,
+        lastPublishedHash: state.lastPublishedHash
+      }));
+    } catch (_) {}
+  }
+
+  // ========================================================================
+  // Change Diff & Pending Broadcast Detection (Leader Safety Lock)
+  // ========================================================================
+  function recalcPendingChanges() {
+    if (state.role !== 'leader') {
+      state.hasPendingChanges = false;
+      updateTopbarUI();
+      return;
+    }
+    const nowHash = computeContiHash(state.conti);
+    state.hasPendingChanges = state.conti.songs.length > 0 && nowHash !== state.lastPublishedHash;
+    updateTopbarUI();
+  }
+
+  function buildChangeSummary() {
+    const prevSongs = state.published.songs || [];
+    const nextSongs = state.conti.songs || [];
+    if (!prevSongs.length) {
+      return `새 콘티 ${nextSongs.length}곡 전체 발송`;
+    }
+    const diffs = [];
+    nextSongs.forEach((ns, idx) => {
+      const old = prevSongs.find((p) => (p.uid && p.uid === ns.uid) || (p.id === ns.id && p.title === ns.title));
+      if (!old) {
+        diffs.push(`${idx + 1}곡 [${ns.title}] 추가`);
+      } else {
+        const sub = [];
+        if (old.currentKey !== ns.currentKey) {
+          sub.push(`${M.getKeyMeta(old.currentKey).label}→${M.getKeyMeta(ns.currentKey).label}키`);
+        }
+        if (M.formatSongFormDisplay(old.songForm) !== M.formatSongFormDisplay(ns.songForm)) {
+          sub.push(`송폼 ${M.formatSongFormDisplay(ns.songForm) || '자유'}`);
+        }
+        if (sub.length) diffs.push(`${idx + 1}곡 [${ns.title}] ${sub.join(' · ')}`);
+      }
+    });
+    if (!diffs.length) {
+      if (prevSongs.length !== nextSongs.length) return `곡 목록 구성 변경 (${nextSongs.length}곡)`;
+      return `콘티 내용 업데이트 (${nextSongs.length}곡)`;
+    }
+    return diffs.slice(0, 2).join(' / ') + (diffs.length > 2 ? ` 외 ${diffs.length - 2}건` : '');
+  }
+
+  // ========================================================================
+  // Real-Time Sync (Cloudflare Durable Object ContiRoom: WebSocket + HTTP Fallback)
+  // ========================================================================
+  function disconnectRealtime() {
+    if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+    if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+    if (state.ws) {
+      try { state.ws.onclose = null; state.ws.onerror = null; state.ws.onmessage = null; state.ws.close(); } catch (_) {}
+      state.ws = null;
+    }
+    state.wsConnected = false;
+  }
+
+  function connectRealtime() {
+    disconnectRealtime();
+    if (!state.role) return;
+
+    const roomKey = deriveRoomKey(state.roomCode);
+    const qs = new URLSearchParams({
+      roomKey,
+      role: state.role,
+      deviceId: state.deviceId,
+      name: state.userName || (state.role === 'leader' ? '인도자' : '팀원')
+    });
+
+    updateConnectionUI('connecting');
+
+    try {
+      const ws = new WebSocket(`${WORKER_WS}/conti/ws?${qs.toString()}`);
+      state.ws = ws;
+
+      ws.onopen = () => {
+        state.wsConnected = true;
+        updateConnectionUI('online');
+        state.wsPingTimer = setInterval(() => {
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            try { state.ws.send('ping'); } catch (_) {}
+          }
+        }, 20000);
+      };
+
+      ws.onmessage = (evt) => {
+        if (evt.data === 'pong') return;
+        try {
+          const msg = JSON.parse(evt.data);
+          handleServerSnapshot(msg, msg.type === 'conti_broadcast');
+        } catch (_) {}
+      };
+
+      ws.onclose = () => {
+        state.wsConnected = false;
+        if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+        updateConnectionUI('connecting');
+        scheduleReconnect();
+      };
+
+      ws.onerror = () => {
+        try { ws.close(); } catch (_) {}
+      };
+    } catch (_) {
+      scheduleReconnect();
+    }
+
+    // Immediate HTTP catch-up + steady safety poll (3s if WS down, 25s heartbeat if WS up)
+    fetchRoomStateHttp();
+    state.pollTimer = setInterval(() => {
+      if (!state.wsConnected) fetchRoomStateHttp();
+    }, 3000);
+  }
+
+  function scheduleReconnect() {
+    if (state.wsReconnectTimer) return;
+    state.wsReconnectTimer = setTimeout(() => {
+      state.wsReconnectTimer = null;
+      if (state.role) connectRealtime();
+    }, 2800);
+  }
+
+  async function fetchRoomStateHttp() {
+    if (!state.role) return;
+    const roomKey = deriveRoomKey(state.roomCode);
+    const qs = new URLSearchParams({
+      roomKey,
+      role: state.role,
+      deviceId: state.deviceId
+    });
+    try {
+      const res = await fetch(`${WORKER_HTTP}/conti/state?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.ok) {
+        const isNewerBroadcast = data.rev > state.published.rev && state.published.rev > 0;
+        handleServerSnapshot(data, isNewerBroadcast);
+        if (!state.wsConnected) updateConnectionUI('online');
+      }
+    } catch (_) {
+      if (!state.wsConnected) updateConnectionUI('offline');
+    }
+  }
+
+  function handleServerSnapshot(snap, isLiveBroadcastEvent) {
+    if (!snap || typeof snap !== 'object') return;
+    if (typeof snap.connectedMemberCount === 'number') state.connectedMemberCount = snap.connectedMemberCount;
+    if (typeof snap.connectedLeaderCount === 'number') state.connectedLeaderCount = snap.connectedLeaderCount;
+
+    const prevRev = state.published.rev || 0;
+    const nextRev = Number(snap.rev || 0);
+    const serverSongs = Array.isArray(snap.songs) ? snap.songs : [];
+
+    // Identify which songs changed for visual highlight on Team Member screens
+    const changedUids = new Set();
+    if (isLiveBroadcastEvent && state.role === 'member') {
+      const prevSongs = state.published.songs || [];
+      serverSongs.forEach((s) => {
+        const old = prevSongs.find((p) => (p.uid && p.uid === s.uid) || (p.id === s.id && p.title === s.title));
+        if (!old || old.currentKey !== s.currentKey || old.songForm !== s.songForm || old.leaderNote !== s.leaderNote) {
+          changedUids.add(s.uid || s.id);
+        }
+      });
+    }
+
+    if (nextRev >= prevRev) {
+      state.published = {
+        rev: nextRev,
+        title: snap.title || '주일 예배 콘티',
+        worshipDate: snap.worshipDate || getTodayKst(),
+        songs: serverSongs,
+        publishedAt: snap.publishedAt || null,
+        leaderName: snap.leaderName || '인도자',
+        changeNote: snap.changeNote || ''
+      };
+    }
+
+    if (state.role === 'member') {
+      // Team members always mirror the latest published Conti from the leader
+      if (nextRev > 0) {
+        state.conti = {
+          title: state.published.title,
+          worshipDate: state.published.worshipDate,
+          songs: deepClone(state.published.songs)
+        };
+      }
+      if (isLiveBroadcastEvent && nextRev > prevRev) {
+        const note = state.published.changeNote || `콘티가 업데이트되었습니다 (${serverSongs.length}곡)`;
+        showSyncBanner(`인도자가 최종본 악보를 전체 발송했습니다 — ${note}`, '📡');
+        showToast(`📡 악보 반영 완료: ${note}`, 3600);
+        renderFinalView(changedUids);
+      } else if (nextRev !== prevRev) {
+        renderFinalView();
+      }
+    } else if (state.role === 'leader') {
+      // If leader has empty local draft and server already has a published Conti, load it!
+      if (state.conti.songs.length === 0 && serverSongs.length > 0 && !state.hasPendingChanges) {
+        state.conti = {
+          title: state.published.title,
+          worshipDate: state.published.worshipDate,
+          songs: deepClone(serverSongs)
+        };
+        state.lastPublishedHash = computeContiHash(state.conti);
+        saveLocalStorage();
+        renderBuilderMeta();
+        renderSetlist();
+        renderFinalView();
+      } else if (nextRev > 0) {
+        state.lastPublishedHash = computeContiHash({
+          title: state.published.title,
+          worshipDate: state.published.worshipDate,
+          songs: state.published.songs
+        });
+      }
+      recalcPendingChanges();
+    }
+
+    updateTopbarUI();
+    renderSettingsStatus();
+  }
+
+  async function broadcastContiToTeam() {
+    if (state.role !== 'leader') return;
+    if (!state.conti.songs.length) {
+      showToast('먼저 콘티에 곡을 1곡 이상 추가해주세요.');
+      return;
+    }
+
+    const btn = $('leaderBroadcastBtn');
+    if (btn) btn.disabled = true;
+
+    const roomKey = deriveRoomKey(state.roomCode);
+    const changeNote = buildChangeSummary();
+
+    try {
+      const res = await fetch(`${WORKER_HTTP}/conti/broadcast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomKey,
+          title: state.conti.title || '주일 예배 콘티',
+          worshipDate: state.conti.worshipDate || getTodayKst(),
+          songs: state.conti.songs,
+          leaderName: state.userName || '찬양 인도자',
+          changeNote
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || '발송 실패');
+      }
+
+      state.published = {
+        rev: data.rev || state.published.rev + 1,
+        title: data.title || state.conti.title,
+        worshipDate: data.worshipDate || state.conti.worshipDate,
+        songs: deepClone(data.songs || state.conti.songs),
+        publishedAt: data.publishedAt || new Date().toISOString(),
+        leaderName: data.leaderName || '찬양 인도자',
+        changeNote: data.changeNote || changeNote
+      };
+      state.connectedMemberCount = Number(data.connectedMemberCount || state.connectedMemberCount);
+      state.lastPublishedHash = computeContiHash(state.conti);
+      state.hasPendingChanges = false;
+      saveLocalStorage();
+
+      const memberInfo = state.connectedMemberCount > 0
+        ? `접속 중인 팀원 ${state.connectedMemberCount}명 악보에 즉시 반영!`
+        : `서버 저장 완료 (팀원이 접속하면 자동 표시됩니다)`;
+      showSyncBanner(`전체 발송 완료 (${formatKstTime(state.published.publishedAt)}) · ${changeNote} · ${memberInfo}`, '✅');
+      showToast(`📡 전체 발송 완료! ${memberInfo}`, 3200);
+      renderFinalView();
+      updateTopbarUI();
+      renderSettingsStatus();
+    } catch (err) {
+      showToast('전체 발송 중 오류가 발생했습니다. 네트워크를 확인해주세요.', 3200);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ========================================================================
+  // UI Rendering — Header, Tabs & Role Switching
+  // ========================================================================
+  function updateConnectionUI(mode) {
+    const dot = $('connDot');
+    const txt = $('connStatusText');
+    if (!dot || !txt) return;
+    dot.className = 'conn-dot ' + mode;
+    if (mode === 'online') {
+      const teamTxt = state.role === 'leader'
+        ? `팀원 ${state.connectedMemberCount}명 연결`
+        : `실시간 동기화 중`;
+      txt.textContent = `${teamTxt} · ${state.roomCode}`;
+    } else if (mode === 'offline') {
+      txt.textContent = '연결 재시도 중...';
+    } else {
+      txt.textContent = `방 연결 중 (${state.roomCode})`;
+    }
+  }
+
+  function updateTopbarUI() {
+    const roleBadge = $('roleBadge');
+    const bcBtn = $('leaderBroadcastBtn');
+    const pendingBadge = $('pendingBadge');
+
+    if (roleBadge) {
+      if (state.role === 'leader') {
+        roleBadge.textContent = '인도자용';
+        roleBadge.className = 'role-pill';
+      } else if (state.role === 'member') {
+        roleBadge.textContent = '팀원용';
+        roleBadge.className = 'role-pill member';
+      } else {
+        roleBadge.textContent = '역할 선택';
+        roleBadge.className = 'role-pill';
+      }
+    }
+
+    // STRICTLY SHOW TOP-RIGHT [전체 발송] ONLY FOR LEADER!
+    if (bcBtn) {
+      if (state.role === 'leader') {
+        bcBtn.classList.remove('hidden');
+        bcBtn.classList.toggle('has-pending', state.hasPendingChanges);
+        if (pendingBadge) pendingBadge.classList.toggle('hidden', !state.hasPendingChanges);
+      } else {
+        bcBtn.classList.add('hidden');
+      }
+    }
+
+    updateConnectionUI(state.wsConnected ? 'online' : 'connecting');
+  }
+
+  function applyRoleAndLayout() {
+    const navBuilder = $('navBuilder');
+    const leaderNotice = $('leaderFinalNotice');
+    const finalGoBuilder = $('finalGoBuilderBtn');
+
+    if (state.role === 'leader') {
+      if (navBuilder) navBuilder.classList.remove('hidden');
+      if (leaderNotice) leaderNotice.classList.remove('hidden');
+      if (finalGoBuilder) finalGoBuilder.classList.remove('hidden');
+      // If first-time leader with zero songs, preload 3 helpful starter worship songs
+      if (state.conti.songs.length === 0 && state.published.songs.length === 0) {
+        state.conti.songs = createStarterSampleSongs();
+        saveLocalStorage();
+      }
+    } else {
+      if (navBuilder) navBuilder.classList.add('hidden');
+      if (leaderNotice) leaderNotice.classList.add('hidden');
+      if (finalGoBuilder) finalGoBuilder.classList.add('hidden');
+      if (state.activeTab === 'builder') state.activeTab = 'final';
+    }
+
+    $('switchLeaderBtn')?.classList.toggle('active', state.role === 'leader');
+    $('switchMemberBtn')?.classList.toggle('active', state.role === 'member');
+    if ($('settingsRoomInput')) $('settingsRoomInput').value = state.roomCode;
+    if ($('leaderNameInput')) $('leaderNameInput').value = state.userName;
+
+    recalcPendingChanges();
+    switchTab(state.activeTab);
+    renderBuilderMeta();
+    renderSearchResults();
+    renderSetlist();
+    renderFinalView();
+    renderSettingsStatus();
+  }
+
+  function switchTab(tab) {
+    if (state.role !== 'leader' && tab === 'builder') tab = 'final';
+    state.activeTab = tab;
+
+    $('tabBuilder')?.classList.toggle('hidden', tab !== 'builder');
+    $('tabFinal')?.classList.toggle('hidden', tab !== 'final');
+    $('tabSettings')?.classList.toggle('hidden', tab !== 'settings');
+
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+
+    if (tab === 'final') renderFinalView();
+    if (tab === 'builder') renderSetlist();
+    if (tab === 'settings') renderSettingsStatus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // ========================================================================
+  // UI Rendering — Tab 1 (Search & Conti Builder)
+  // ========================================================================
+  function renderBuilderMeta() {
+    const ti = $('contiTitleInput');
+    const di = $('contiDateInput');
+    if (ti && ti.value !== state.conti.title) ti.value = state.conti.title || '';
+    if (di && di.value !== state.conti.worshipDate) di.value = state.conti.worshipDate || getTodayKst();
+    const countAll = $('countAll');
+    if (countAll) countAll.textContent = String(LIB.BUILTIN_SONGS.length);
+  }
+
+  function renderSearchResults() {
+    const host = $('searchResultsList');
+    if (!host) return;
+
+    const localMatches = LIB.searchLocal(state.searchQuery, state.searchCategory);
+    const combined = [...localMatches];
+    if (state.onlineResults.length) {
+      state.onlineResults.forEach((o) => {
+        if (!combined.some((c) => c.title.toLowerCase() === o.title.toLowerCase())) {
+          combined.push(o);
+        }
+      });
+    }
+
+    if (!combined.length) {
+      host.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1;padding:20px 10px;">
+          <p>일치하는 기본 악보가 없습니다.<br/><b>[🌐 온라인 검색]</b>을 누르거나 <b>[＋ 직접 곡/악보 만들기]</b>로 바로 등록해 보세요.</p>
+        </div>`;
+      return;
+    }
+
+    host.innerHTML = combined.map((s) => {
+      const keyLabel = M.getKeyMeta(s.originalKey).label;
+      const badge = s.isOnlineResult
+        ? `<span class="mini-tag online">온라인 CCM</span>`
+        : (s.hasMelody
+          ? `<span class="mini-tag melody">오선지 멜로디+코드</span>`
+          : `<span class="mini-tag">워십 코드 악보</span>`);
+      return `
+        <div class="song-result-item">
+          <div>
+            <div class="sr-top">
+              <div>
+                <div class="sr-title">${s.hymnNo ? `${s.hymnNo}장 ` : ''}${escapeHtml(s.title)}</div>
+                <div class="sr-sub">${escapeHtml(s.artist || s.category)}</div>
+              </div>
+              <span class="sr-key-badge">${escapeHtml(keyLabel)}키</span>
+            </div>
+            <div class="sr-badges" style="margin-top:6px;">
+              ${badge}
+              <span class="mini-tag">${escapeHtml(s.timeSignature || '4/4')} · ♩=${s.bpm || 76}</span>
+            </div>
+          </div>
+          <div class="sr-actions">
+            <button class="btn-glass-xs" type="button" data-action="preview-lib" data-id="${escapeHtml(s.id)}">👁️ 악보 보기</button>
+            <button class="btn-primary-sm" style="padding:6px 10px;font-size:12px;" type="button" data-action="add-lib" data-id="${escapeHtml(s.id)}">＋ 콘티 추가</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderKeyPillsHtml(song, idx, scope) {
+    const orig = M.normalizeKeyId(song.originalKey);
+    const cur = M.normalizeKeyId(song.currentKey || orig);
+    return M.KEYS.map((k) => {
+      const cls = ['key-pill'];
+      if (k.id === cur) cls.push('active');
+      if (k.id === orig) cls.push('is-orig');
+      return `<button type="button" class="${cls.join(' ')}" data-action="set-key" data-scope="${scope}" data-idx="${idx}" data-key="${k.id}">${escapeHtml(k.label)}</button>`;
+    }).join('');
+  }
+
+  function renderSongFormControlsHtml(song, idx, scope) {
+    const sections = (song.sections || []).map((s) => String(s.code || 'A').toUpperCase());
+    const uniqueSecs = [...new Set([...sections, 'A', 'B', 'C', 'D'])].slice(0, 6);
+    const sfVal = song.songForm || '';
+    const pretty = M.formatSongFormDisplay(sfVal) || '자유 진행';
+
+    return `
+      <div class="control-section-label">
+        <span>🧩 송폼 지정 (최종본 악보 <b>왼쪽 위</b>에 표시)</span>
+        <span class="key-shift-info">${escapeHtml(pretty)}</span>
+      </div>
+      <div class="songform-row">
+        <div class="sf-input-line">
+          <input type="text" value="${escapeHtml(sfVal)}" placeholder="예: ABAA, ABA, A B A B C B"
+            data-action="input-songform" data-scope="${scope}" data-idx="${idx}" />
+          <button type="button" class="sf-btn util" data-action="sf-back" data-scope="${scope}" data-idx="${idx}" title="한 글자 지우기">⌫</button>
+          <button type="button" class="sf-btn util" data-action="sf-clear" data-scope="${scope}" data-idx="${idx}">지움</button>
+        </div>
+        <div class="sf-quick-btns">
+          ${uniqueSecs.map((code) => `
+            <button type="button" class="sf-btn sec" data-action="sf-append" data-scope="${scope}" data-idx="${idx}" data-token="${escapeHtml(code)}">+${escapeHtml(code)}</button>
+          `).join('')}
+          <button type="button" class="sf-btn preset" data-action="sf-preset" data-scope="${scope}" data-idx="${idx}" data-preset="A B A A">ABAA</button>
+          <button type="button" class="sf-btn preset" data-action="sf-preset" data-scope="${scope}" data-idx="${idx}" data-preset="A B A">ABA</button>
+          <button type="button" class="sf-btn preset" data-action="sf-preset" data-scope="${scope}" data-idx="${idx}" data-preset="A B A B C B">ABABCB</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTransposedChordStripHtml(song) {
+    const orig = M.normalizeKeyId(song.originalKey);
+    const cur = M.normalizeKeyId(song.currentKey || orig);
+    return (song.sections || []).map((sec) => {
+      const chords = [];
+      (sec.bars || []).forEach((b) => {
+        (b.chords || []).forEach((c) => {
+          if (c) chords.push(M.transposeChord(c, orig, cur));
+        });
+      });
+      const preview = chords.slice(0, 6).join(' · ') + (chords.length > 6 ? ' …' : '');
+      return `<span class="cp-sec"><span class="cp-code">${escapeHtml(sec.code)}</span><span class="cp-chords">${escapeHtml(preview || '-')}</span></span>`;
+    }).join('');
+  }
+
+  function renderSetlist() {
+    const host = $('setlistContainer');
+    const empty = $('setlistEmpty');
+    const count = $('setlistCount');
+    if (!host) return;
+
+    const songs = state.conti.songs || [];
+    if (count) count.textContent = String(songs.length);
+    if (empty) empty.classList.toggle('hidden', songs.length > 0);
+    if (!songs.length) {
+      host.innerHTML = '';
+      return;
+    }
+
+    host.innerHTML = songs.map((song, idx) => {
+      const origMeta = M.getKeyMeta(song.originalKey);
+      const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
+      const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
+      const shiftLabel = delta === 0
+        ? `원키 (${origMeta.label})`
+        : `${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta}반음 이조됨)`;
+
+      return `
+        <article class="conti-song-card" data-song-idx="${idx}">
+          <div class="cs-head">
+            <div class="cs-num-title">
+              <span class="cs-num">${idx + 1}</span>
+              <div>
+                <div class="cs-title">${escapeHtml(song.title)}</div>
+                <div class="cs-meta">${escapeHtml(song.artist || song.category)} · ${escapeHtml(song.timeSignature || '4/4')} · ♩=${song.bpm || 76}${song.customImageDataUrl ? ' · 🖼️ 이미지 악보 첨부' : ''}</div>
+              </div>
+            </div>
+            <div class="cs-controls">
+              <button type="button" class="btn-glass-xs" data-action="edit-song" data-idx="${idx}">✎ 구간·코드</button>
+              <button type="button" class="icon-btn" data-action="move-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="위로">▲</button>
+              <button type="button" class="icon-btn" data-action="move-down" data-idx="${idx}" ${idx === songs.length - 1 ? 'disabled' : ''} title="아래로">▼</button>
+              <button type="button" class="icon-btn danger" data-action="remove-song" data-idx="${idx}" title="삭제">✕</button>
+            </div>
+          </div>
+
+          <div class="chord-preview-strip">${renderTransposedChordStripHtml(song)}</div>
+
+          <div class="control-section-label">
+            <span>🎹 키(Key) 선택 — 악보·코드 자동 이조</span>
+            <span class="key-shift-info">${escapeHtml(shiftLabel)}</span>
+          </div>
+          <div class="key-pill-grid">${renderKeyPillsHtml(song, idx, 'builder')}</div>
+
+          ${renderSongFormControlsHtml(song, idx, 'builder')}
+
+          <div class="cs-note-row">
+            <input type="text" value="${escapeHtml(song.leaderNote || '')}" placeholder="💬 현장 메모 (선택 · 예: 2절 후렴 잔잔하게 / 반키 전조)"
+              data-action="input-note" data-scope="builder" data-idx="${idx}" />
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  // ========================================================================
+  // UI Rendering — Tab 2 (Final Sheet View — Top-Left Song Form on Every Song!)
+  // ========================================================================
+  function renderCustomImageSheetHtml(song, songNum) {
+    const origMeta = M.getKeyMeta(song.originalKey);
+    const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
+    const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
+    const sfDisplay = M.formatSongFormDisplay(song.songForm) || '자유 진행';
+    const keySub = delta === 0 ? `원키 · ♩=${song.bpm || 76}` : `원키 ${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta})`;
+
+    const chordLines = (song.sections || []).map((sec) => {
+      const trs = [];
+      (sec.bars || []).forEach((b) => (b.chords || []).forEach((c) => {
+        if (c) trs.push(M.transposeChord(c, song.originalKey, song.currentKey || song.originalKey));
+      }));
+      return `<span>[${escapeHtml(sec.code)}] ${escapeHtml(trs.join(' - '))}</span>`;
+    }).join('');
+
+    return `
+      <div class="custom-img-sheet">
+        <div class="custom-img-header">
+          <div class="custom-sf-corner">
+            <small>SONG FORM · 송폼</small>
+            <strong>${escapeHtml(sfDisplay)}</strong>
+          </div>
+          <div class="custom-img-title">
+            <h3>${songNum}. ${escapeHtml(song.title)}</h3>
+            <p>${escapeHtml(song.artist || '')}</p>
+          </div>
+          <div class="custom-key-corner">
+            <strong>Key: ${escapeHtml(curMeta.label)}</strong>
+            <small>${escapeHtml(keySub)}</small>
+          </div>
+        </div>
+        ${chordLines ? `<div class="custom-img-chords">${chordLines}</div>` : ''}
+        <img class="custom-sheet-photo" src="${song.customImageDataUrl}" alt="${escapeHtml(song.title)} 악보 이미지" />
+        ${song.leaderNote ? `<p style="margin:8px 0 0;font-size:12.5px;font-weight:750;color:#0369a1;">💬 인도자 메모: ${escapeHtml(song.leaderNote)}</p>` : ''}
+      </div>
+    `;
+  }
+
+  function renderFinalView(highlightUids = null) {
+    const titleEl = $('finalContiTitle');
+    const metaEl = $('finalContiMeta');
+    const jumpBar = $('finalJumpBar');
+    const emptyEl = $('finalEmpty');
+    const sheetsHost = $('finalSheetsContainer');
+    if (!sheetsHost) return;
+
+    const songs = state.conti.songs || [];
+    if (titleEl) titleEl.textContent = state.conti.title || '주일 예배 콘티';
+
+    if (metaEl) {
+      const pubTime = state.published.publishedAt ? formatKstTime(state.published.publishedAt) : '';
+      if (state.role === 'leader') {
+        metaEl.textContent = state.hasPendingChanges
+          ? `${state.conti.worshipDate || ''} · ${songs.length}곡 · ⚠️ 미발송 변경 있음 (우측 상단 [📡 전체 발송] 대기)`
+          : `${state.conti.worshipDate || ''} · ${songs.length}곡${pubTime ? ` · 마지막 전체 발송 ${pubTime}` : ' · 발송 대기 중'}`;
+      } else {
+        metaEl.textContent = state.published.rev > 0
+          ? `${state.conti.worshipDate || ''} · ${songs.length}곡 · 마지막 발송 ${pubTime} (${state.published.leaderName || '인도자'})`
+          : `방 [${state.roomCode}] 연결됨 · 인도자의 전체 발송을 기다리는 중...`;
+      }
+    }
+
+    if (!songs.length) {
+      if (emptyEl) emptyEl.classList.remove('hidden');
+      if (jumpBar) jumpBar.innerHTML = '';
+      sheetsHost.innerHTML = '';
+      return;
+    }
+
+    if (emptyEl) emptyEl.classList.add('hidden');
+    if (state.focusedSongIdx >= songs.length) state.focusedSongIdx = -1;
+
+    // Jump Pills
+    if (jumpBar) {
+      const pills = [`<button type="button" class="jump-pill ${state.focusedSongIdx === -1 ? 'active' : ''}" data-action="jump-song" data-idx="-1">전체 (${songs.length}곡)</button>`];
+      songs.forEach((s, i) => {
+        const kLbl = M.getKeyMeta(s.currentKey || s.originalKey).label;
+        pills.push(`<button type="button" class="jump-pill ${state.focusedSongIdx === i ? 'active' : ''}" data-action="jump-song" data-idx="${i}">${i + 1}. ${escapeHtml(s.title)} (${escapeHtml(kLbl)})</button>`);
+      });
+      jumpBar.innerHTML = pills.join('');
+    }
+
+    sheetsHost.classList.toggle('zoomed', state.zoomedSheet);
+
+    const visibleIndices = state.focusedSongIdx === -1
+      ? songs.map((_, i) => i)
+      : [state.focusedSongIdx];
+
+    sheetsHost.innerHTML = visibleIndices.map((idx) => {
+      const song = songs[idx];
+      const songNum = idx + 1;
+      const sheetContent = song.customImageDataUrl
+        ? renderCustomImageSheetHtml(song, songNum)
+        : M.renderSongSheetSVG(song, { songNumber: songNum });
+
+      const isHighlighted = highlightUids && highlightUids.has(song.uid || song.id);
+      const origMeta = M.getKeyMeta(song.originalKey);
+      const curMeta = M.getKeyMeta(song.currentKey || song.originalKey);
+      const delta = M.getSemitoneDelta(song.originalKey, song.currentKey || song.originalKey);
+      const shiftLabel = delta === 0
+        ? `원키 (${origMeta.label})`
+        : `${origMeta.label} → ${curMeta.label} (${delta > 0 ? '+' : ''}${delta})`;
+
+      // Leader-ONLY live stage adjustment panel directly beneath each final sheet!
+      const leaderLivePanel = state.role === 'leader' ? `
+        <div class="final-live-controls no-print">
+          <div class="flc-head">
+            <span>🎛️ ${songNum}번 곡 현장 키 · 송폼 즉시 조정 (인도자 전용)</span>
+            <button type="button" class="btn-glass-xs" data-action="edit-song" data-idx="${idx}">✎ 코드 편집</button>
+          </div>
+          <div class="control-section-label">
+            <span>🎹 키(Key) 변경</span>
+            <span class="key-shift-info">${escapeHtml(shiftLabel)}</span>
+          </div>
+          <div class="key-pill-grid">${renderKeyPillsHtml(song, idx, 'final')}</div>
+          ${renderSongFormControlsHtml(song, idx, 'final')}
+          <div class="cs-note-row">
+            <input type="text" value="${escapeHtml(song.leaderNote || '')}" placeholder="💬 현장 메모 (팀원 악보 하단에 표시)"
+              data-action="input-note" data-scope="final" data-idx="${idx}" />
+          </div>
+        </div>
+      ` : '';
+
+      return `
+        <article class="final-song-block glass ${isHighlighted ? 'just-updated' : ''}" data-final-idx="${idx}">
+          <div class="sheet-paper-frame" data-sheet-frame="${idx}">${sheetContent}</div>
+          ${leaderLivePanel}
+        </article>
+      `;
+    }).join('');
+
+    if (highlightUids && highlightUids.size > 0) {
+      setTimeout(() => {
+        document.querySelectorAll('.final-song-block.just-updated').forEach((el) => el.classList.remove('just-updated'));
+      }, 3200);
+    }
+  }
+
+  /**
+   * Re-renders ONLY the SVG/image inside a single final sheet card without destroying input focus!
+   */
+  function refreshSingleFinalSheetCanvas(idx) {
+    const frame = document.querySelector(`[data-sheet-frame="${idx}"]`);
+    const song = state.conti.songs[idx];
+    if (!frame || !song) return;
+    frame.innerHTML = song.customImageDataUrl
+      ? renderCustomImageSheetHtml(song, idx + 1)
+      : M.renderSongSheetSVG(song, { songNumber: idx + 1 });
+  }
+
+  function renderSettingsStatus() {
+    const box = $('settingsStatusBox');
+    if (!box) return;
+    const roomKey = deriveRoomKey(state.roomCode);
+    const pubTime = state.published.publishedAt ? formatKstTime(state.published.publishedAt) : '없음';
+    box.innerHTML = `
+      <div>• 현재 모드: <b>${state.role === 'leader' ? '🎼 인도자용' : '🎵 팀원용'}</b></div>
+      <div>• 방 코드: <b>${escapeHtml(state.roomCode)}</b> (서버 채널 <code>${escapeHtml(roomKey)}</code>)</div>
+      <div>• 실시간 연결: <b>${state.wsConnected ? '🟢 WebSocket 실시간 연결됨' : '🟡 HTTP 자동 동기화 대기'}</b></div>
+      <div>• 현재 접속 인원: <b>인도자 ${state.connectedLeaderCount}명 · 팀원 ${state.connectedMemberCount}명</b></div>
+      <div>• 마지막 전체 발송: <b>${pubTime}</b> (버전 #${state.published.rev || 0})</div>
+    `;
+  }
+
+  // ========================================================================
+  // Song Mutations (Key, Song Form, Order, Add, Remove)
+  // ========================================================================
+  function setSongKey(idx, newKey, scope) {
+    const song = state.conti.songs[idx];
+    if (!song) return;
+    song.currentKey = M.normalizeKeyId(newKey);
+    saveLocalStorage();
+    recalcPendingChanges();
+
+    if (scope === 'final') {
+      renderFinalView();
+    } else {
+      renderSetlist();
+    }
+    showToast(`[${song.title}] ${M.getKeyMeta(song.currentKey).label}키로 자동 이조됨 (발송 전)`, 1800);
+  }
+
+  function setSongForm(idx, newForm, scope, fromTyping = false) {
+    const song = state.conti.songs[idx];
+    if (!song) return;
+    song.songForm = String(newForm || '').toUpperCase();
+    saveLocalStorage();
+    recalcPendingChanges();
+
+    if (fromTyping) {
+      // Preserve text input cursor while live-updating the SVG top-left Song Form!
+      if (scope === 'final') {
+        refreshSingleFinalSheetCanvas(idx);
+        const block = document.querySelector(`[data-final-idx="${idx}"]`);
+        const infoEl = block?.querySelectorAll('.key-shift-info')[1];
+        if (infoEl) infoEl.textContent = M.formatSongFormDisplay(song.songForm) || '자유 진행';
+      } else {
+        const card = document.querySelector(`[data-song-idx="${idx}"]`);
+        const infoEl = card?.querySelectorAll('.key-shift-info')[1];
+        if (infoEl) infoEl.textContent = M.formatSongFormDisplay(song.songForm) || '자유 진행';
+      }
+    } else {
+      if (scope === 'final') renderFinalView();
+      else renderSetlist();
+    }
+  }
+
+  function appendSongFormToken(idx, token, scope) {
+    const song = state.conti.songs[idx];
+    if (!song) return;
+    const tokens = M.parseSongFormTokens(song.songForm);
+    tokens.push(token);
+    setSongForm(idx, tokens.join(' '), scope, false);
+  }
+
+  function popSongFormToken(idx, scope) {
+    const song = state.conti.songs[idx];
+    if (!song) return;
+    const tokens = M.parseSongFormTokens(song.songForm);
+    tokens.pop();
+    setSongForm(idx, tokens.join(' '), scope, false);
+  }
+
+  function addSongFromLibraryById(id, forcedKey) {
+    let found = LIB.BUILTIN_SONGS.find((s) => s.id === id);
+    if (!found) {
+      const online = state.onlineResults.find((s) => s.id === id);
+      if (online) {
+        found = LIB.createTemplateSongFromOnline(online.title, online.artist, forcedKey || online.originalKey || 'G', online.bpm || 76);
+      }
+    }
+    if (!found) return;
+    const item = cloneLibrarySongForConti(found, forcedKey);
+    state.conti.songs.push(item);
+    saveLocalStorage();
+    recalcPendingChanges();
+    renderSetlist();
+    showToast(`＋ [${item.title}] (${M.getKeyMeta(item.currentKey).label}키) 콘티에 추가됨`);
+  }
+
+  // ========================================================================
+  // Modal: Custom Song / Section (A/B/C/D) / Chord / Sheet Image Editor
+  // ========================================================================
+  function populateEditorKeySelect() {
+    const sel = $('edOrigKey');
+    if (!sel || sel.options.length > 0) return;
+    sel.innerHTML = M.KEYS.map((k) => `<option value="${k.id}">${escapeHtml(k.label)} 키</option>`).join('');
+  }
+
+  function serializeBarsToText(bars) {
+    return (bars || []).map((b) => (b.chords || []).join(' ')).join(' | ');
+  }
+
+  function parseTextToBars(text) {
+    const chunks = String(text || '').split('|').map((s) => s.trim()).filter(Boolean);
+    if (!chunks.length) return [{ chords: ['C'], lyric: '' }];
+    return chunks.map((chunk, i) => ({
+      chords: chunk.split(/\s+/).filter(Boolean).slice(0, 4),
+      lyric: `${i + 1}마디`
+    }));
+  }
+
+  function addEditorSectionRow(code = 'A', label = '', barsText = '') {
+    const host = $('edSectionsContainer');
+    if (!host) return;
+    const div = document.createElement('div');
+    div.className = 'ed-sec-row';
+    div.innerHTML = `
+      <div class="ed-sec-top">
+        <input class="ed-sec-code" type="text" maxlength="4" value="${escapeHtml(code)}" placeholder="A" />
+        <input class="ed-sec-label" type="text" value="${escapeHtml(label)}" placeholder="구간 설명 (예: Verse, Chorus, Bridge)" />
+        <button type="button" class="icon-btn danger ed-del-sec" title="구간 삭제">✕</button>
+      </div>
+      <input class="ed-sec-bars" type="text" value="${escapeHtml(barsText)}" placeholder="예: D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4" />
+    `;
+    div.querySelector('.ed-del-sec').addEventListener('click', () => {
+      if (host.children.length > 1) div.remove();
+      else showToast('최소 1개 구간이 필요합니다.');
+    });
+    host.appendChild(div);
+  }
+
+  function openSongEditorModal(songIdx) {
+    populateEditorKeySelect();
+    state.editingSongIndex = songIdx;
+    const isEdit = songIdx >= 0 && state.conti.songs[songIdx];
+    const song = isEdit ? state.conti.songs[songIdx] : null;
+
+    $('editorModalTitle').textContent = isEdit ? `✎ [${song.title}] 구간·코드 편집` : '＋ 새 찬양 / 커스텀 악보 만들기';
+    $('edTitle').value = song ? song.title : '';
+    $('edArtist').value = song ? (song.artist || '') : '';
+    $('edOrigKey').value = song ? M.normalizeKeyId(song.originalKey) : 'G';
+    $('edBpm').value = song ? (song.bpm || 76) : 76;
+    $('edTimeSig').value = song ? (song.timeSignature || '4/4') : '4/4';
+    $('edSongForm').value = song ? (song.songForm || 'A B A B') : 'A B A B';
+
+    const secHost = $('edSectionsContainer');
+    secHost.innerHTML = '';
+    if (song && Array.isArray(song.sections) && song.sections.length) {
+      song.sections.forEach((sec) => {
+        addEditorSectionRow(sec.code || 'A', sec.label || '', serializeBarsToText(sec.bars));
+      });
+    } else {
+      addEditorSectionRow('A', 'Verse (절)', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4');
+      addEditorSectionRow('B', 'Chorus (후렴)', 'G B7 | Em7 G/D | C D | G');
+      addEditorSectionRow('C', 'Bridge (브릿지)', 'C D/C | Bm7 Em7 | Am7 D7 | G');
+    }
+
+    state.editingCustomImage = song ? (song.customImageDataUrl || '') : '';
+    $('edSheetImageInput').value = '';
+    updateEditorImagePreview();
+
+    $('songEditorModal').classList.remove('hidden');
+  }
+
+  function updateEditorImagePreview() {
+    const prev = $('edSheetImagePreview');
+    const clearBtn = $('clearSheetImageBtn');
+    if (state.editingCustomImage) {
+      prev.innerHTML = `<img src="${state.editingCustomImage}" alt="첨부된 악보 미리보기" />`;
+      prev.classList.remove('hidden');
+      clearBtn.classList.remove('hidden');
+    } else {
+      prev.innerHTML = '';
+      prev.classList.add('hidden');
+      clearBtn.classList.add('hidden');
+    }
+  }
+
+  function compressUploadedImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = reject;
+        img.onload = () => {
+          const maxW = 920;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.74));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function saveSongEditorModal() {
+    const title = ($('edTitle').value || '').trim();
+    if (!title) {
+      showToast('곡 제목을 입력해주세요.');
+      $('edTitle').focus();
+      return;
+    }
+
+    const origKey = M.normalizeKeyId($('edOrigKey').value || 'G');
+    const bpm = Math.max(40, Math.min(220, parseInt($('edBpm').value || '76', 10) || 76));
+    const timeSignature = $('edTimeSig').value || '4/4';
+    const songForm = ($('edSongForm').value || 'A B A B').trim().toUpperCase();
+    const artist = ($('edArtist').value || '더하는교회 찬양팀').trim();
+
+    const rows = Array.from(document.querySelectorAll('#edSectionsContainer .ed-sec-row'));
+    const sections = rows.map((row, i) => {
+      const code = (row.querySelector('.ed-sec-code').value || String.fromCharCode(65 + i)).trim().toUpperCase();
+      const label = (row.querySelector('.ed-sec-label').value || `구간 ${code}`).trim();
+      const barsText = row.querySelector('.ed-sec-bars').value || '';
+      return { code, label, bars: parseTextToBars(barsText) };
+    });
+
+    if (state.editingSongIndex >= 0 && state.conti.songs[state.editingSongIndex]) {
+      const target = state.conti.songs[state.editingSongIndex];
+      const origChanged = target.originalKey !== origKey;
+      target.title = title;
+      target.artist = artist;
+      target.originalKey = origKey;
+      if (origChanged) target.currentKey = origKey;
+      target.bpm = bpm;
+      target.timeSignature = timeSignature;
+      target.songForm = songForm;
+      // If user edited chord bars, preserve existing melody notes only when bar counts match exactly
+      const hadMelody = target.hasMelody;
+      if (hadMelody) {
+        sections.forEach((sec, sIdx) => {
+          const oldSec = target.sections[sIdx];
+          if (oldSec && oldSec.bars.length === sec.bars.length) {
+            sec.bars.forEach((b, bIdx) => {
+              if (oldSec.bars[bIdx].notes) b.notes = oldSec.bars[bIdx].notes;
+              if (oldSec.bars[bIdx].lyric) b.lyric = oldSec.bars[bIdx].lyric;
+            });
+          }
+        });
+      }
+      target.sections = sections;
+      target.customImageDataUrl = state.editingCustomImage || '';
+    } else {
+      state.conti.songs.push({
+        uid: makeUid('song'),
+        id: makeUid('custom'),
+        category: '직접 등록',
+        title,
+        artist,
+        originalKey: origKey,
+        currentKey: origKey,
+        bpm,
+        timeSignature,
+        songForm,
+        hasMelody: false,
+        leaderNote: '',
+        customImageDataUrl: state.editingCustomImage || '',
+        sections
+      });
+    }
+
+    $('songEditorModal').classList.add('hidden');
+    saveLocalStorage();
+    recalcPendingChanges();
+    renderSetlist();
+    renderFinalView();
+    showToast(`✅ [${title}] 저장됨 (팀원 반영은 우측 상단 전체 발송)`);
+  }
+
+  // ========================================================================
+  // Modal: Quick Sheet Preview from Search Results
+  // ========================================================================
+  function openPreviewModal(libId) {
+    let found = LIB.BUILTIN_SONGS.find((s) => s.id === libId);
+    if (!found) {
+      const online = state.onlineResults.find((s) => s.id === libId);
+      if (online) found = LIB.createTemplateSongFromOnline(online.title, online.artist, online.originalKey || 'G', online.bpm || 76);
+    }
+    if (!found) return;
+
+    state.previewSong = cloneLibrarySongForConti(found);
+    state.previewKey = state.previewSong.originalKey;
+    $('previewModalTitle').textContent = `👁️ ${state.previewSong.title} — 미리보기 & 키 테스트`;
+    renderPreviewModalContent();
+    $('previewModal').classList.remove('hidden');
+  }
+
+  function renderPreviewModalContent() {
+    if (!state.previewSong) return;
+    state.previewSong.currentKey = state.previewKey;
+    const keyBar = $('previewKeyBar');
+    keyBar.innerHTML = M.KEYS.map((k) => {
+      const cls = ['key-pill'];
+      if (k.id === state.previewKey) cls.push('active');
+      if (k.id === state.previewSong.originalKey) cls.push('is-orig');
+      return `<button type="button" class="${cls.join(' ')}" data-preview-key="${k.id}">${escapeHtml(k.label)}</button>`;
+    }).join('');
+    $('previewSvgHost').innerHTML = M.renderSongSheetSVG(state.previewSong, { songNumber: '' });
+  }
+
+  // ========================================================================
+  // Share Links
+  // ========================================================================
+  async function shareRoleLink(targetRole) {
+    const base = window.location.origin + window.location.pathname;
+    const url = `${base}?role=${targetRole}&room=${encodeURIComponent(state.roomCode)}`;
+    const title = targetRole === 'leader' ? '더하는교회 콘티 (인도자용)' : '더하는교회 콘티 (팀원용)';
+    const text = targetRole === 'leader'
+      ? `🎼 더하는교회 콘티 인도자용 링크 (방: ${state.roomCode})`
+      : `🎵 더하는교회 찬양팀원용 실시간 악보 링크 (방: ${state.roomCode})`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text, url });
+        return;
+      } catch (_) {}
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`📋 ${title} 링크를 복사했습니다! 카톡에 붙여넣어 공유하세요.`);
+    } catch (_) {
+      window.prompt('아래 링크를 복사해 팀원에게 공유하세요:', url);
+    }
+  }
+
+  // ========================================================================
+  // Event Binding
+  // ========================================================================
+  function bindEvents() {
+    // Role Picker Overlay
+    $('pickLeaderBtn')?.addEventListener('click', () => {
+      const code = ($('overlayRoomInput').value || DEFAULT_ROOM_CODE).trim();
+      state.roomCode = code || DEFAULT_ROOM_CODE;
+      state.role = 'leader';
+      state.activeTab = 'builder';
+      saveLocalStorage();
+      $('roleOverlay').classList.add('hidden');
+      applyRoleAndLayout();
+      connectRealtime();
+    });
+
+    $('pickMemberBtn')?.addEventListener('click', () => {
+      const code = ($('overlayRoomInput').value || DEFAULT_ROOM_CODE).trim();
+      state.roomCode = code || DEFAULT_ROOM_CODE;
+      state.role = 'member';
+      state.activeTab = 'final';
+      saveLocalStorage();
+      $('roleOverlay').classList.add('hidden');
+      applyRoleAndLayout();
+      connectRealtime();
+    });
+
+    // Top-Right Leader Broadcast Button
+    $('leaderBroadcastBtn')?.addEventListener('click', broadcastContiToTeam);
+    $('syncBannerClose')?.addEventListener('click', () => $('syncBanner')?.classList.add('hidden'));
+
+    // Bottom Navigation
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Meta Inputs
+    $('contiTitleInput')?.addEventListener('input', (e) => {
+      state.conti.title = e.target.value;
+      saveLocalStorage();
+      recalcPendingChanges();
+    });
+    $('contiDateInput')?.addEventListener('change', (e) => {
+      state.conti.worshipDate = e.target.value;
+      saveLocalStorage();
+      recalcPendingChanges();
+    });
+
+    // Search & Filters
+    $('songSearchInput')?.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderSearchResults();
+    });
+    $('songSearchInput')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('onlineSearchBtn')?.click();
+    });
+
+    document.querySelectorAll('.filter-chips .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.filter-chips .chip').forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
+        state.searchCategory = chip.dataset.cat || 'all';
+        renderSearchResults();
+      });
+    });
+
+    $('onlineSearchBtn')?.addEventListener('click', async () => {
+      const q = ($('songSearchInput').value || '').trim();
+      if (!q) {
+        showToast('검색할 CCM 제목이나 사역자 이름을 입력해주세요.');
+        return;
+      }
+      const stEl = $('onlineSearchStatus');
+      stEl.textContent = `🌐 "${q}" 온라인 CCM 검색 중...`;
+      stEl.classList.remove('hidden');
+      const results = await LIB.searchOnlineCCM(q);
+      state.onlineResults = results;
+      stEl.textContent = results.length
+        ? `🌐 온라인 CCM ${results.length}곡을 찾았습니다. [＋ 콘티 추가] 후 코드를 자유롭게 수정할 수 있습니다.`
+        : `온라인 검색 결과가 없습니다. [＋ 직접 곡/악보 만들기]로 바로 등록해 보세요.`;
+      renderSearchResults();
+    });
+
+    // Search Results Delegated Click
+    $('searchResultsList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      if (action === 'add-lib') addSongFromLibraryById(id);
+      if (action === 'preview-lib') openPreviewModal(id);
+    });
+
+    // Builder Header Buttons
+    $('openNewSongModalBtn')?.addEventListener('click', () => openSongEditorModal(-1));
+    $('goFinalSheetBtn')?.addEventListener('click', () => switchTab('final'));
+    $('finalGoBuilderBtn')?.addEventListener('click', () => switchTab('builder'));
+    $('clearSetlistBtn')?.addEventListener('click', () => {
+      if (!state.conti.songs.length) return;
+      if (!window.confirm('현재 콘티 곡 목록을 모두 비울까요?')) return;
+      state.conti.songs = [];
+      saveLocalStorage();
+      recalcPendingChanges();
+      renderSetlist();
+      renderFinalView();
+    });
+
+    // Final View Toolbar Buttons
+    $('toggleStageZoomBtn')?.addEventListener('click', () => {
+      state.zoomedSheet = !state.zoomedSheet;
+      $('toggleStageZoomBtn').textContent = state.zoomedSheet ? '🔎 기본 크기' : '🔍 크게 보기';
+      $('finalSheetsContainer')?.classList.toggle('zoomed', state.zoomedSheet);
+    });
+    $('printSheetBtn')?.addEventListener('click', () => window.print());
+
+    $('finalJumpBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="jump-song"]');
+      if (!btn) return;
+      state.focusedSongIdx = parseInt(btn.dataset.idx, 10);
+      renderFinalView();
+    });
+
+    // Unified Delegated Click & Input Handler for BOTH Builder Setlist & Final Sheet Live Controls
+    function handleSongControlsClick(e) {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const idx = parseInt(btn.dataset.idx, 10);
+      const scope = btn.dataset.scope || 'builder';
+
+      if (action === 'set-key') setSongKey(idx, btn.dataset.key, scope);
+      else if (action === 'sf-append') appendSongFormToken(idx, btn.dataset.token, scope);
+      else if (action === 'sf-back') popSongFormToken(idx, scope);
+      else if (action === 'sf-clear') setSongForm(idx, '', scope, false);
+      else if (action === 'sf-preset') setSongForm(idx, btn.dataset.preset, scope, false);
+      else if (action === 'edit-song') openSongEditorModal(idx);
+      else if (action === 'move-up' && idx > 0) {
+        const arr = state.conti.songs;
+        [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+        saveLocalStorage(); recalcPendingChanges(); renderSetlist();
+      } else if (action === 'move-down' && idx < state.conti.songs.length - 1) {
+        const arr = state.conti.songs;
+        [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+        saveLocalStorage(); recalcPendingChanges(); renderSetlist();
+      } else if (action === 'remove-song') {
+        const removed = state.conti.songs.splice(idx, 1)[0];
+        saveLocalStorage(); recalcPendingChanges(); renderSetlist(); renderFinalView();
+        if (removed) showToast(`[${removed.title}] 콘티에서 제외됨`);
+      }
+    }
+
+    function handleSongControlsInput(e) {
+      const inp = e.target.closest('input[data-action]');
+      if (!inp) return;
+      const action = inp.dataset.action;
+      const idx = parseInt(inp.dataset.idx, 10);
+      const scope = inp.dataset.scope || 'builder';
+
+      if (action === 'input-songform') {
+        setSongForm(idx, inp.value, scope, true);
+      } else if (action === 'input-note') {
+        const song = state.conti.songs[idx];
+        if (!song) return;
+        song.leaderNote = inp.value;
+        saveLocalStorage();
+        recalcPendingChanges();
+        if (scope === 'final') refreshSingleFinalSheetCanvas(idx);
+      }
+    }
+
+    $('setlistContainer')?.addEventListener('click', handleSongControlsClick);
+    $('setlistContainer')?.addEventListener('input', handleSongControlsInput);
+    $('finalSheetsContainer')?.addEventListener('click', handleSongControlsClick);
+    $('finalSheetsContainer')?.addEventListener('input', handleSongControlsInput);
+
+    // Song Editor Modal
+    $('addSectionRowBtn')?.addEventListener('click', () => {
+      const count = document.querySelectorAll('#edSectionsContainer .ed-sec-row').length;
+      const nextCode = String.fromCharCode(65 + Math.min(25, count));
+      addEditorSectionRow(nextCode, `구간 ${nextCode}`, '');
+    });
+    $('edSheetImageInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        state.editingCustomImage = await compressUploadedImage(file);
+        updateEditorImagePreview();
+        showToast('🖼️ 악보 이미지가 첨부되었습니다.');
+      } catch (_) {
+        showToast('이미지를 읽을 수 없습니다.');
+      }
+    });
+    $('clearSheetImageBtn')?.addEventListener('click', () => {
+      state.editingCustomImage = '';
+      $('edSheetImageInput').value = '';
+      updateEditorImagePreview();
+    });
+    $('closeEditorModalBtn')?.addEventListener('click', () => $('songEditorModal').classList.add('hidden'));
+    $('cancelEditorBtn')?.addEventListener('click', () => $('songEditorModal').classList.add('hidden'));
+    $('saveEditorBtn')?.addEventListener('click', saveSongEditorModal);
+
+    // Preview Modal
+    $('previewKeyBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-preview-key]');
+      if (!btn) return;
+      state.previewKey = btn.dataset.previewKey;
+      renderPreviewModalContent();
+    });
+    $('closePreviewModalBtn')?.addEventListener('click', () => $('previewModal').classList.add('hidden'));
+    $('closePreviewBtn2')?.addEventListener('click', () => $('previewModal').classList.add('hidden'));
+    $('addFromPreviewBtn')?.addEventListener('click', () => {
+      if (!state.previewSong) return;
+      state.previewSong.uid = makeUid('song');
+      state.previewSong.currentKey = state.previewKey;
+      state.conti.songs.push(deepClone(state.previewSong));
+      $('previewModal').classList.add('hidden');
+      saveLocalStorage();
+      recalcPendingChanges();
+      renderSetlist();
+      showToast(`＋ [${state.previewSong.title}] (${M.getKeyMeta(state.previewKey).label}키) 콘티에 추가됨`);
+    });
+
+    // Settings Tab
+    $('switchLeaderBtn')?.addEventListener('click', () => {
+      state.role = 'leader';
+      saveLocalStorage();
+      applyRoleAndLayout();
+      connectRealtime();
+      showToast('🎼 인도자용으로 전환했습니다. 우측 상단 [전체 발송]이 활성화됩니다.');
+    });
+    $('switchMemberBtn')?.addEventListener('click', () => {
+      state.role = 'member';
+      state.activeTab = 'final';
+      saveLocalStorage();
+      applyRoleAndLayout();
+      connectRealtime();
+      showToast('🎵 팀원용으로 전환했습니다. 인도자 발송 악보를 실시간 수신합니다.');
+    });
+    $('saveRoomBtn')?.addEventListener('click', () => {
+      const next = ($('settingsRoomInput').value || DEFAULT_ROOM_CODE).trim() || DEFAULT_ROOM_CODE;
+      state.roomCode = next;
+      state.published.rev = 0;
+      saveLocalStorage();
+      connectRealtime();
+      showToast(`방 [${next}]에 새로 연결했습니다.`);
+    });
+    $('leaderNameInput')?.addEventListener('input', (e) => {
+      state.userName = e.target.value.trim();
+      saveLocalStorage();
+    });
+    $('shareMemberLinkBtn')?.addEventListener('click', () => shareRoleLink('member'));
+    $('shareLeaderLinkBtn')?.addEventListener('click', () => shareRoleLink('leader'));
+
+    // Wake / Network Catch-up
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.role) {
+        fetchRoomStateHttp();
+        if (!state.wsConnected) connectRealtime();
+      }
+    });
+    window.addEventListener('online', () => {
+      if (state.role) {
+        fetchRoomStateHttp();
+        if (!state.wsConnected) connectRealtime();
+      }
+    });
+  }
+
+  // ========================================================================
+  // Service Worker Registration & Boot
+  // ========================================================================
+  function registerServiceWorker() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    }
+  }
+
+  function boot() {
+    loadLocalStorage();
+    bindEvents();
+    registerServiceWorker();
+
+    if ($('overlayRoomInput')) $('overlayRoomInput').value = state.roomCode;
+
+    if (!state.role) {
+      $('roleOverlay').classList.remove('hidden');
+      updateTopbarUI();
+    } else {
+      $('roleOverlay').classList.add('hidden');
+      state.activeTab = state.role === 'leader' ? 'builder' : 'final';
+      applyRoleAndLayout();
+      connectRealtime();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
