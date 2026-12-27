@@ -4,86 +4,134 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#051c12" />
-  <title>더하는교회 스마트 앱 허브</title>
-  <script src="./church-gate.js?v=1"></script>
-  <style>
-    *{box-sizing:border-box}
-    body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Noto Sans KR',sans-serif;color:#f4fff9;background:radial-gradient(circle at 20% 0%,#0f452e 0%,#061816 55%,#040a14 100%);}
-    .wrap{width:min(440px,100%);display:flex;flex-direction:column;gap:14px;}
-    .card{padding:20px;border-radius:26px;background:rgba(255,255,255,0.09);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid rgba(255,255,255,0.22);box-shadow:inset 0 1px 0 rgba(255,255,255,0.44),0 18px 44px rgba(0,0,0,0.4);}
-    .eyebrow{font-size:11px;font-weight:800;letter-spacing:.1em;color:#6ee7b7;margin-bottom:6px;}
-    h1{margin:0 0 8px;font-size:24px;font-weight:900;}
-    p{margin:0;font-size:13.5px;line-height:1.55;color:rgba(225,245,238,0.8);}
-    .app-btn{display:flex;align-items:center;gap:14px;padding:18px 16px;border-radius:22px;text-decoration:none;color:#fff;border:1px solid rgba(255,255,255,0.28);box-shadow:inset 0 1.5px 0 rgba(255,255,255,0.45),0 12px 30px rgba(0,0,0,0.35);}
-    .studio-btn{background:linear-gradient(135deg,rgba(139,92,246,0.42),rgba(56,189,248,0.30));border-color:rgba(196,181,253,0.72);}
-    .conti-btn{background:linear-gradient(135deg,rgba(37,99,235,0.44),rgba(99,102,241,0.34));border-color:rgba(147,197,253,0.72);}
-    .call-btn{background:linear-gradient(135deg,rgba(16,185,129,0.38),rgba(6,95,70,0.28));border-color:rgba(110,231,183,0.65);}
-    .vid-btn{background:linear-gradient(135deg,rgba(56,189,248,0.34),rgba(79,70,229,0.24));border-color:rgba(125,211,252,0.62);}
-    .ico{font-size:32px;} .t{font-size:17px;font-weight:850;margin-bottom:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;} .s{font-size:12px;color:rgba(240,250,255,0.82);line-height:1.45;}
-    .badge{font-size:10px;font-weight:900;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.2);border:1px solid rgba(255,255,255,0.35);}
-    .sub-links{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;}
-    .pill{display:block;text-align:center;padding:10px;border-radius:14px;text-decoration:none;color:#ecfdf5;font-size:13px;font-weight:800;background:rgba(16,185,129,0.22);border:1px solid rgba(110,231,183,0.45);}
-    .pill.conti-pill{color:#e0f2fe;background:rgba(56,189,248,0.22);border-color:rgba(125,211,252,0.5);}
-  </style>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="더하는교회 허브" />
+  <title>더하는교회 스마트 앱 허브 (목사님 전용)</title>
+  <link rel="stylesheet" href="./hub.css?v=1" />
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <div class="eyebrow">DEOHANEUN CHURCH APPS</div>
-      <h1>더하는교회 스마트 앱</h1>
-      <p>설치 없이 원하는 앱을 탭하면 아이폰·안드로이드·맥·PC에서 바로 실행됩니다. Safari 공유(□↑) → <b>홈 화면에 추가</b>로 앱 아이콘을 만들어 두세요.</p>
-    </div>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="orb orb-c"></div>
+  </div>
 
-    <div class="card">
-      <a class="app-btn conti-btn" href="./conti/">
-        <span class="ico">🎼</span>
-        <div>
-          <div class="t">더하는교회 콘티 <span class="badge">NEW</span></div>
-          <div class="s">찬송가·CCM 검색 · 12키 자동 이조(악보+코드) · 왼쪽 위 송폼 표기 · 인도자 [전체 발송] 팀원 실시간 동기화</div>
-        </div>
-      </a>
-      <div class="sub-links">
-        <a class="pill conti-pill" href="./conti/?role=leader">🎼 인도자용 바로가기</a>
-        <a class="pill conti-pill" href="./conti/?role=member">🎵 팀원용 바로가기</a>
+  <!-- ==================== PASTOR-ONLY UNIFIED PASSWORD GATE ==================== -->
+  <section class="pastor-gate" id="pastorHubGate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <div class="gate-card" id="gateCard">
+      <div class="gate-badge">🙏</div>
+      <div class="eyebrow">PASTOR ONLY · UNIFIED AUTH</div>
+      <h2 class="gate-title" id="gateTitle">🔐 목사님 전용 앱 허브</h2>
+      <p class="gate-sub" id="gateSub">이 허브는 <b>목사님만 접속</b>할 수 있습니다.<br/>호출기·패드와 동일한 <b>목사님 비밀번호</b>를 최초 1회 입력해 주세요.</p>
+
+      <div class="gate-loading" id="gateLoading">목사님 인증 상태를 확인하는 중...</div>
+
+      <form class="gate-form hidden" id="gateForm" autocomplete="off">
+        <label class="field-lbl">
+          <span id="gatePinLabel">목사님 비밀번호</span>
+          <div class="pin-input-wrap">
+            <input class="glass-input" id="gatePinInput" type="password" inputmode="numeric" autocomplete="current-password" placeholder="목사님 비밀번호 입력" />
+            <button type="button" class="pin-eye-btn" data-toggle-eye="gatePinInput" aria-label="비밀번호 보기">👁️</button>
+          </div>
+        </label>
+
+        <label class="field-lbl hidden" id="gateConfirmWrap">
+          <span>비밀번호 다시 입력 (확인)</span>
+          <div class="pin-input-wrap">
+            <input class="glass-input" id="gateConfirmInput" type="password" inputmode="numeric" autocomplete="new-password" placeholder="한 번 더 입력해 주세요" />
+            <button type="button" class="pin-eye-btn" data-toggle-eye="gateConfirmInput" aria-label="비밀번호 보기">👁️</button>
+          </div>
+        </label>
+
+        <div class="gate-err hidden" id="gateErr"></div>
+        <button type="submit" class="tool-btn primary full" id="gateSubmitBtn">목사님 인증하고 입장</button>
+      </form>
+
+      <div class="hidden" id="gateRetryWrap" style="margin-top:10px;">
+        <button type="button" class="tool-btn primary full" id="gateRetryBtn">↻ 다시 연결 시도</button>
+      </div>
+
+      <div class="gate-hint-box">
+        • <b>목사님 비밀번호 통일</b>: 더하는교회호출(목사님용)·패드·앱 허브가 같은 비밀번호로 연동됩니다.<br/>
+        • 최초 1회 인증하면 이 기기에 자동 기억되며, 허브에서 각 앱을 열 때 별도 비밀번호를 다시 묻지 않습니다.
       </div>
     </div>
+  </section>
 
-    <div class="card">
-      <a class="app-btn studio-btn" href="./studio/">
-        <span class="ico">🧠</span>
+  <!-- ==================== MAIN PASTOR APP HUB (HIDDEN UNTIL VERIFIED) ==================== -->
+  <main class="hub-shell hidden" id="hubWorkspace">
+    <header class="card hero-card">
+      <div class="hero-top">
         <div>
-          <div class="t">LuminaCut 인물분석 편집</div>
-          <div class="s">날짜 정리 · AI 얼굴 분류(4×4) · 중앙 50% 메인 인물 · 이름/팀 묶기 · 전체 색감 통일 · VFX 10종 · 영상 제작</div>
+          <div class="eyebrow">DEOHANEUN CHURCH · PASTOR HUB</div>
+          <h1>더하는교회 스마트 앱</h1>
         </div>
-      </a>
+        <span class="pastor-pill">🙏 목사님 전용</span>
+      </div>
+      <p class="hero-desc">
+        원하는 앱을 탭하면 바로 실행됩니다. <b>[⇅ 순서 편집]</b>으로 목사님이 자주 쓰시는 순서대로 자유롭게 배치해 두세요.
+      </p>
+
+      <div class="hub-toolbar">
+        <button type="button" class="tool-btn" id="toggleEditOrderBtn">⇅ 순서 편집</button>
+        <button type="button" class="tool-btn" id="openChangePinBtn">🔐 비밀번호 변경</button>
+        <button type="button" class="tool-btn" id="lockHubBtn">🔒 잠금</button>
+      </div>
+    </header>
+
+    <div class="reorder-banner hidden" id="reorderBanner">
+      <span>카드를 <b>길게 끌어서(드래그)</b> 놓거나 <b>▲ / ▼</b> 버튼으로 순서를 바꾸세요. 변경 즉시 기기 간 자동 동기화됩니다.</span>
+      <button type="button" class="reset-order-btn" id="resetOrderBtn">↺ 기본 순서</button>
     </div>
 
-    <div class="card">
-      <a class="app-btn call-btn" href="./call/">
-        <span class="ico">🌿</span>
-        <div>
-          <div class="t">더하는교회호출</div>
-          <div class="s">목사님용·직원용 실시간 호출 · 마이크 볼륨 · 커스텀 버튼 · 현황 확인</div>
-        </div>
-      </a>
-      <div class="sub-links">
-        <a class="pill" href="./call/?role=pastor">🙏 목사님용 바로가기</a>
-        <a class="pill" href="./call/?role=staff">🛎️ 직원용 바로가기</a>
-      </div>
-      <div style="margin-top:8px;">
-        <a class="pill" style="background:rgba(16,185,129,0.34);border-color:rgba(167,243,208,0.72);" href="./call-pad/">🪟 목사님 패드 전용 (설교 PDF 위 오버레이 호출기)</a>
-      </div>
-    </div>
+    <section class="apps-list" id="appsList" aria-label="더하는교회 앱 목록"></section>
+  </main>
 
-    <div class="card">
-      <a class="app-btn vid-btn" href="./video/">
-        <span class="ico">🎬</span>
-        <div>
-          <div class="t">LuminaCut Mobile (영상 편집)</div>
-          <div class="s">단일 영상 A컷 트림 · 흔들림/색보정 · CCM 구간 추천 · 인스타/유튜브 업로드</div>
+  <!-- ==================== UNIFIED PASTOR PASSWORD CHANGE MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="changePinModal" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="eyebrow">UNIFIED PASTOR SECURITY</div>
+      <h3 class="modal-title">🔐 목사님 비밀번호 변경</h3>
+      <p class="modal-sub">여기서 변경하면 <b>앱 허브 · 호출기(목사님용) · 패드용 호출기</b>의 비밀번호가 한 번에 모두 변경됩니다.</p>
+
+      <form class="gate-form" id="changePinForm" autocomplete="off">
+        <label class="field-lbl">
+          <span>현재 목사님 비밀번호</span>
+          <div class="pin-input-wrap">
+            <input class="glass-input" id="cpCurrInput" type="password" inputmode="numeric" placeholder="현재 비밀번호" />
+            <button type="button" class="pin-eye-btn" data-toggle-eye="cpCurrInput" aria-label="보기">👁️</button>
+          </div>
+        </label>
+
+        <label class="field-lbl">
+          <span>새 비밀번호 (4자리 이상)</span>
+          <div class="pin-input-wrap">
+            <input class="glass-input" id="cpNewInput" type="password" inputmode="numeric" placeholder="새 비밀번호" />
+            <button type="button" class="pin-eye-btn" data-toggle-eye="cpNewInput" aria-label="보기">👁️</button>
+          </div>
+        </label>
+
+        <label class="field-lbl">
+          <span>새 비밀번호 다시 입력</span>
+          <div class="pin-input-wrap">
+            <input class="glass-input" id="cpConfirmInput" type="password" inputmode="numeric" placeholder="새 비밀번호 확인" />
+            <button type="button" class="pin-eye-btn" data-toggle-eye="cpConfirmInput" aria-label="보기">👁️</button>
+          </div>
+        </label>
+
+        <div class="gate-err hidden" id="cpErr"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="tool-btn" id="cpCancelBtn">취소</button>
+          <button type="submit" class="tool-btn primary" id="cpSubmitBtn">비밀번호 변경</button>
         </div>
-      </a>
+      </form>
     </div>
   </div>
+
+  <div class="hub-toast hidden" id="hubToast"></div>
+
+  <script src="./hub.js?v=1"></script>
 </body>
 </html>
