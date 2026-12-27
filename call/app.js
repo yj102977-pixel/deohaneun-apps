@@ -385,6 +385,7 @@
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.ok) {
         showToast(`✅ ${data.provider || '공식 푸시'} 전송 성공 (HTTP ${data.status})! 상단 알림 배너를 확인하세요.`);
+        setTimeout(syncAppBadge, 1500);
       } else {
         showToast(`⚠️ 푸시 테스트 응답 (${data.status || resp.status}): ${data.detail || data.error || '재등록 필요'}`);
       }
@@ -1215,6 +1216,20 @@
     switchTab('call');
   }
 
+  function syncAppBadge() {
+    if (typeof navigator === 'undefined') return;
+    const waitingCount = (state.alerts || []).filter((a) => a.status === 'waiting').length;
+    if (document.visibilityState === 'visible' || waitingCount === 0 || role !== 'staff') {
+      if (typeof navigator.clearAppBadge === 'function') {
+        navigator.clearAppBadge().catch(() => {});
+      } else if (typeof navigator.setAppBadge === 'function') {
+        navigator.setAppBadge(0).catch(() => {});
+      }
+    } else if (typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(waitingCount).catch(() => {});
+    }
+  }
+
   function renderAllViews() {
     const waitingCount = (state.alerts || []).filter((a) => a.status === 'waiting').length;
     const badge = $('tabCallBadge');
@@ -1222,6 +1237,7 @@
       badge.style.display = waitingCount > 0 ? 'grid' : 'none';
       badge.textContent = String(waitingCount);
     }
+    syncAppBadge();
 
     if (role === 'pastor') renderPastorScreen();
     if (role === 'staff') renderStaffScreen();
@@ -1685,6 +1701,7 @@
     // Wake-up & network-recovery watchdog: catches any missed call instantly when screen unlocks or network returns
     const handleWakeSync = () => {
       if (document.visibilityState === 'visible') {
+        syncAppBadge();
         if (transportMode === 'cloud') {
           pollCloudRoomState(false);
           if (!cloudWsConnected || Date.now() - lastCloudActivityTs > 25000) connectCloudRealtime();
@@ -1696,6 +1713,7 @@
     };
     document.addEventListener('visibilitychange', handleWakeSync);
     window.addEventListener('pageshow', handleWakeSync);
+    window.addEventListener('focus', syncAppBadge);
     window.addEventListener('online', () => {
       if (transportMode === 'cloud') {
         connectCloudRealtime();
@@ -1746,5 +1764,6 @@
   }
 
   bootCompleted = true;
+  syncAppBadge();
   detectTransportAndConnect();
 })();

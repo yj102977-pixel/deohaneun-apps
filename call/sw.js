@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deohaneun-call-v8';
+const CACHE_NAME = 'deohaneun-call-v9';
 const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
@@ -52,13 +52,26 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
-      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-        try { await self.navigator.setAppBadge(1); } catch (_) {}
-      }
+      let hasVisibleClient = false;
       try {
         const openClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        for (const c of openClients) c.postMessage({ type: 'push_wakeup' });
+        for (const c of openClients) {
+          if (c.visibilityState === 'visible') hasVisibleClient = true;
+          c.postMessage({ type: 'push_wakeup' });
+        }
       } catch (_) {}
+
+      const isTestPush = String(data.tag || '').startsWith('test-');
+      if (self.navigator) {
+        if (isTestPush || hasVisibleClient) {
+          if (typeof self.navigator.clearAppBadge === 'function') {
+            try { await self.navigator.clearAppBadge(); } catch (_) {}
+          }
+        } else if (typeof self.navigator.setAppBadge === 'function') {
+          try { await self.navigator.setAppBadge(1); } catch (_) {}
+        }
+      }
+
       await self.registration.showNotification(data.title, {
         body: data.body,
         icon: './icon-192.png',
