@@ -276,7 +276,11 @@
         conti: state.conti,
         lastPublishedHash: state.lastPublishedHash
       }));
-    } catch (_) {}
+    } catch (err) {
+      if (err && (err.name === 'QuotaExceededError' || err.code === 22)) {
+        showToast('⚠️ 브라우저 저장 공간이 가득 찼습니다. 불필요한 큰 이미지 악보를 정리하거나 [전체 발송]으로 서버에 저장해 주세요.', 3800);
+      }
+    }
   }
 
   // ========================================================================
@@ -725,11 +729,15 @@
   function applyRoleAndLayout() {
     const navBuilder = $('navBuilder');
     const leaderNotice = $('leaderFinalNotice');
+    const leaderFinalAddBar = $('leaderFinalAddBar');
+    const leaderFinalBottomAdd = $('leaderFinalBottomAdd');
     const finalGoBuilder = $('finalGoBuilderBtn');
 
     if (state.role === 'leader') {
       if (navBuilder) navBuilder.classList.remove('hidden');
       if (leaderNotice) leaderNotice.classList.remove('hidden');
+      if (leaderFinalAddBar) leaderFinalAddBar.classList.remove('hidden');
+      if (leaderFinalBottomAdd) leaderFinalBottomAdd.classList.remove('hidden');
       if (finalGoBuilder) finalGoBuilder.classList.remove('hidden');
       if (state.conti.songs.length === 0 && state.published.songs.length === 0) {
         state.conti.songs = createStarterSampleSongs();
@@ -738,6 +746,8 @@
     } else {
       if (navBuilder) navBuilder.classList.add('hidden');
       if (leaderNotice) leaderNotice.classList.add('hidden');
+      if (leaderFinalAddBar) leaderFinalAddBar.classList.add('hidden');
+      if (leaderFinalBottomAdd) leaderFinalBottomAdd.classList.add('hidden');
       if (finalGoBuilder) finalGoBuilder.classList.add('hidden');
       if (state.activeTab === 'builder') state.activeTab = 'final';
     }
@@ -1156,6 +1166,7 @@
 
     const songs = state.conti.songs || [];
     if (titleEl) titleEl.textContent = state.conti.title || '주일 예배 콘티';
+    if ($('finalBottomCount')) $('finalBottomCount').textContent = String(songs.length);
 
     if (metaEl) {
       const pubTime = state.published.publishedAt ? formatKstTime(state.published.publishedAt) : '';
@@ -1668,7 +1679,7 @@
         const img = new Image();
         img.onerror = reject;
         img.onload = () => {
-          const maxW = 920;
+          const maxW = 900;
           const scale = img.width > maxW ? maxW / img.width : 1;
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(img.width * scale);
@@ -1677,7 +1688,7 @@
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.74));
+          resolve(canvas.toDataURL('image/jpeg', 0.70));
         };
         img.src = reader.result;
       };
@@ -1913,8 +1924,70 @@
     });
 
     $('openNewSongModalBtn')?.addEventListener('click', () => openSongEditorModal(-1));
+    $('finalQuickAddSearchBtn')?.addEventListener('click', () => switchTab('builder'));
+    $('finalBottomAddSearchBtn')?.addEventListener('click', () => switchTab('builder'));
+    $('finalQuickNewSongBtn')?.addEventListener('click', () => openSongEditorModal(-1));
     $('goFinalSheetBtn')?.addEventListener('click', () => switchTab('final'));
     $('finalGoBuilderBtn')?.addEventListener('click', () => switchTab('builder'));
+
+    // Multi-file direct upload (JPG / JPEG / PNG / WebP / HEIC / PDF) -> adds each file directly as a song card!
+    $('quickMultiSheetInput')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      showToast(`📷 악보 파일 ${files.length}개 불러오는 중...`, 2000);
+      let addedCount = 0;
+
+      for (const file of files) {
+        try {
+          let dataUrl = '';
+          const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+          if (isPdf) {
+            const res = await renderPdfFileToSheetImage(file);
+            dataUrl = res.dataUrl;
+          } else {
+            dataUrl = await compressUploadedImage(file);
+          }
+          const cleanTitle = (file.name || '업로드 악보')
+            .replace(/\.(jpg|jpeg|png|webp|gif|heic|pdf)$/i, '')
+            .replace(/[_-]+/g, ' ')
+            .trim() || '업로드 악보';
+
+          const newSong = {
+            uid: makeUid('song'),
+            id: makeUid('upload'),
+            category: '업로드 악보',
+            title: cleanTitle,
+            artist: isPdf ? 'PDF 악보 파일' : 'JPG/이미지 악보',
+            originalKey: 'G',
+            currentKey: 'G',
+            bpm: 76,
+            timeSignature: '4/4',
+            songForm: 'A B A B',
+            hasMelody: false,
+            leaderNote: '',
+            customImageDataUrl: dataUrl,
+            sections: [
+              { code: 'A', label: 'A 구간 (절)', bars: [{ chords: ['G'], lyric: '' }, { chords: ['D/F#'], lyric: '' }, { chords: ['Em7'], lyric: '' }, { chords: ['C'], lyric: '' }] },
+              { code: 'B', label: 'B 구간 (후렴)', bars: [{ chords: ['G'], lyric: '' }, { chords: ['D'], lyric: '' }, { chords: ['C'], lyric: '' }, { chords: ['G'], lyric: '' }] }
+            ]
+          };
+          state.conti.songs.push(newSong);
+          saveSongToChurchSongbook(newSong);
+          addedCount++;
+        } catch (err) {
+          showToast(`⚠️ [${file.name}] 읽기 실패: ${err && err.message ? err.message : '지원하지 않는 형식'}`, 2600);
+        }
+      }
+
+      if (addedCount > 0) {
+        saveLocalStorage();
+        recalcPendingChanges();
+        renderSetlist();
+        renderFinalView();
+        showToast(`✅ 악보 파일 ${addedCount}곡 추가 완료! (총 ${state.conti.songs.length}곡 — 제목·키·송폼을 자유롭게 수정하세요)`, 3400);
+      }
+    });
     $('clearSetlistBtn')?.addEventListener('click', () => {
       if (!state.conti.songs.length) return;
       if (!window.confirm('현재 콘티 곡 목록을 모두 비울까요?')) return;

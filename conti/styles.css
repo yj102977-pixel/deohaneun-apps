@@ -1098,6 +1098,42 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   color: #ffffff;
 }
 
+/* ==================== UNLIMITED SONG ADD & MULTI JPG/PNG/PDF UPLOAD BAR ==================== */
+.file-btn-lbl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.final-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.final-bottom-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 18px 16px;
+  border: 1.5px dashed rgba(125, 211, 252, 0.45);
+  background: rgba(14, 28, 62, 0.56);
+}
+.final-bottom-add .final-add-bar {
+  margin-top: 2px;
+  justify-content: center;
+}
+.fba-text {
+  font-size: 13px;
+  font-weight: 750;
+  color: #e0f2fe;
+}
+
 /* ==================== SETTINGS TAB ==================== */
 .settings-card h2 { margin: 0 0 16px; font-size: 18px; font-weight: 850; }
 .setting-block { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
