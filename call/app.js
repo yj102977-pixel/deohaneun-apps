@@ -54,9 +54,17 @@
   let lastCloudActivityTs = Date.now();
   let wakeLockSentinel = null;
   let sseSource = null;
+  let cloudWs = null;
+  let cloudWsConnected = false;
+  let cloudPingTimer = null;
+  let cloudFallbackPollTimer = null;
   let cloudReconnectTimer = null;
+  let cloudReconnectAttempt = 0;
+  let lastAppliedRev = -1;
   let seenWaitingAlertIds = new Set();
+  let seenAckedAlertIds = new Set();
   let initialLoadCompleted = false;
+  let bootCompleted = false;
   let audioCtx = null;
   let deferredInstallPrompt = null;
 
@@ -265,10 +273,21 @@
     return out;
   }
 
+  function isIOSDevice() {
+    return /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  }
+
+  function isKakaoInApp() {
+    return /KAKAOTALK/i.test(navigator.userAgent || '');
+  }
+
+  function isIOSNonSafariBrowser() {
+    return isIOSDevice() && /CriOS|FxiOS|EdgiOS|KAKAOTALK|NAVER|Line/i.test(navigator.userAgent || '');
+  }
+
   function isIOSBrowserNotInstalled() {
-    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
     const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-    return isIOS && !isStandalone;
+    return isIOSDevice() && !isStandalone;
   }
 
   async function registerNativeWebPush(showFeedback = false) {
@@ -406,41 +425,92 @@
     const staffBtn = $('staffLockPushBtn');
     const settingsStatus = $('settingsAutoPushStatus');
     const settingsBtn = $('settingsEnableAutoPushBtn');
+    const hint = $('unlockAudioHint');
     const iosNeedsInstall = isIOSBrowserNotInstalled();
+    const iosNonSafari = isIOSNonSafariBrowser();
+    const kakaoWebView = isKakaoInApp();
 
     if (staffBtn) {
-      staffBtn.classList.toggle('active', bgKeepAliveEnabled || nativePushSubscribed);
+      staffBtn.classList.toggle('active', nativePushSubscribed || bgKeepAliveRunning);
       if (nativePushSubscribed) {
         staffBtn.textContent = '🔔 공식푸시 ON';
-      } else if (!bgKeepAliveEnabled) {
-        staffBtn.textContent = '🔓 잠금수신 꺼짐';
       } else if (bgKeepAliveRunning) {
-        staffBtn.textContent = '🔒 잠금수신 ON';
+        staffBtn.textContent = '🔒 화면켜짐 수신ON';
+      } else if (iosNonSafari || kakaoWebView || iosNeedsInstall) {
+        staffBtn.textContent = '📱 푸시 안내';
       } else {
-        staffBtn.textContent = '🔔 공식푸시 켜기';
+        staffBtn.textContent = '🔔 잠금푸시 켜기';
+      }
+    }
+
+    if (hint && role === 'staff') {
+      if (nativePushSubscribed) {
+        hint.style.display = 'none';
+      } else if (iosNonSafari) {
+        hint.style.display = 'block';
+        hint.innerHTML =
+          '✅ <b>지금 화면이 열려 있으면 실시간 호출이 즉시 도착합니다!</b><br/>' +
+          '아이폰은 Chrome/카톡이 아닌 <b>Safari</b>에서 열어 <b>공유(□↑) → 홈 화면에 추가</b>로 실행해야 화면을 꺼도 잠금화면 푸시가 옵니다. ' +
+          '<button type="button" id="copySafariUrlBtn" style="margin-top:6px;padding:4px 9px;border-radius:8px;border:1px solid rgba(167,243,208,0.65);background:rgba(16,185,129,0.28);color:#fff;font-weight:800;font-size:11.5px;cursor:pointer;">🔗 Safari용 직원 주소 복사</button>';
+        const cpBtn = $('copySafariUrlBtn');
+        if (cpBtn) {
+          cpBtn.onclick = (e) => {
+            e.stopPropagation();
+            const u = new URL(window.location.href);
+            u.search = '';
+            u.searchParams.set('role', 'staff');
+            u.searchParams.set('room', roomCode);
+            navigator.clipboard?.writeText(u.toString()).catch(() => {});
+            showToast('📋 복사 완료! 아이폰 Safari 주소창에 붙여넣고 [홈 화면에 추가] 해주세요.');
+          };
+        }
+      } else if (iosNeedsInstall) {
+        hint.style.display = 'block';
+        hint.innerHTML =
+          '✅ <b>지금 화면이 열려 있으면 실시간 호출이 즉시 도착합니다!</b><br/>' +
+          '화면을 꺼도 잠금푸시를 받으려면 Safari 하단 <b>공유(□↑) → 홈 화면에 추가</b> 후 홈 아이콘으로 열어주세요.';
+      } else if (kakaoWebView) {
+        hint.style.display = 'block';
+        hint.innerHTML =
+          '✅ <b>지금 화면이 열려 있으면 실시간 호출이 즉시 도착합니다!</b><br/>' +
+          '화면을 꺼도 잠금푸시를 받으려면 우측 하단 <b>⋮ → 다른 브라우저(Chrome)로 열기</b> 후 알림을 허용해 주세요.';
+      } else if (perm === 'denied') {
+        hint.style.display = 'block';
+        hint.innerHTML = '⚠️ 브라우저 알림이 차단되어 있습니다. 사이트 설정에서 알림을 허용해 주세요. (열어둔 상태 실시간 수신은 정상 작동)';
+      } else {
+        hint.style.display = 'block';
+        hint.innerHTML = '🔔 <b>여기를 탭하면</b> 화면을 꺼도 오는 <b>공식 잠금화면 푸시(APNs/FCM)</b>와 알림음이 바로 켜집니다!';
       }
     }
 
     if (settingsStatus) {
       const pushLabel = nativePushSubscribed
         ? `애플·안드로이드 공식 푸시 연결됨 ✅ (앱 완전 종료 시에도 수신)`
-        : iosNeedsInstall
-          ? '아이폰 Safari 공유(□↑) → 홈 화면에 추가 후 열면 자동 활성화 📱'
-          : perm === 'denied'
-            ? '기기 설정에서 알림 차단됨 ⚠️'
-            : '아래 버튼 1번 탭하면 자동 활성화';
-      const bgLabel = bgKeepAliveRunning ? '실시간 대기 유지 중 ✅' : bgKeepAliveEnabled ? '직원용 화면 탭 시 자동 시작' : '꺼짐';
+        : iosNonSafari
+          ? '아이폰 Chrome/카톡에서는 Apple 정책상 잠금푸시 불가 → Safari로 열어 홈 화면에 추가 필요 📱'
+          : iosNeedsInstall
+            ? '아이폰 Safari 공유(□↑) → 홈 화면에 추가 후 열면 자동 활성화 📱'
+            : kakaoWebView
+              ? '카카오톡 인앱 브라우저 → Chrome/Safari로 열면 공식 푸시 지원 📱'
+              : perm === 'denied'
+                ? '기기 설정에서 알림 차단됨 ⚠️'
+                : '아래 버튼 1번 탭하면 자동 활성화';
+      const rtLabel = cloudWsConnected
+        ? 'Cloudflare 초고속 실시간 연결됨 ✅ (0.1초 즉시 수신)'
+        : 'Cloudflare 실시간 자동 동기화 대기 중';
       settingsStatus.innerHTML =
+        `• 실시간 호출 통신: <b>${rtLabel}</b><br/>` +
         `• 공식 잠금 푸시: <b>${pushLabel}</b><br/>` +
-        `• 백그라운드 수신: <b>${bgLabel}</b><br/>` +
-        `• 별도 앱 설치·구독 없이 이 앱 자체에서 바로 잠금화면 알림과 소리가 울립니다.`;
+        `• 현재 방 등록 직원: <b>실시간 접속 ${state.connectedStaffCount || 0}명 · 잠금푸시 ${nativePushSubscriberCount || 0}대</b>`;
     }
     if (settingsBtn) {
       settingsBtn.textContent = nativePushSubscribed
         ? '✅ 공식 잠금화면 푸시 작동 중 (테스트 전송)'
-        : iosNeedsInstall
-          ? '📱 홈 화면에 추가 후 공식 푸시 자동 활성화'
-          : '🔔 공식 잠금화면 푸시 지금 켜기';
+        : iosNonSafari
+          ? '🔗 Safari에서 열기용 직원 주소 복사'
+          : iosNeedsInstall
+            ? '📱 Safari 공유(□↑) → 홈 화면에 추가 필요'
+            : '🔔 공식 잠금화면 푸시 지금 켜기';
     }
   }
 
@@ -479,11 +549,10 @@
       audioCtx.resume().catch(() => {});
     }
     audioUnlocked = true;
-    const hint = $('unlockAudioHint');
-    if (hint) hint.style.display = 'none';
     if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning) {
       startBackgroundKeepAlive();
     }
+    updateAutoPushStatusUI();
   }
 
   function playChime(isUrgent = false) {
@@ -583,7 +652,7 @@
     }
 
     transportMode = 'cloud';
-    connectCloudSSE();
+    connectCloudRealtime();
     updateConnectionBadges(true);
     renderAllViews();
   }
@@ -593,7 +662,17 @@
       sseSource.close();
       sseSource = null;
     }
+    if (cloudWs) {
+      try { cloudWs.onclose = null; cloudWs.onerror = null; cloudWs.close(); } catch (_) {}
+      cloudWs = null;
+    }
+    cloudWsConnected = false;
+    clearInterval(cloudPingTimer);
+    cloudPingTimer = null;
+    clearInterval(cloudFallbackPollTimer);
+    cloudFallbackPollTimer = null;
     clearTimeout(cloudReconnectTimer);
+    cloudReconnectTimer = null;
   }
 
   function connectLocalSSE() {
@@ -615,61 +694,147 @@
     es.onerror = () => updateConnectionBadges(false);
   }
 
-  function connectCloudSSE() {
+  function connectCloudRealtime() {
     closeExistingStream();
-    const syncTopic = `${deriveCloudTopicBase(roomCode)}-sync`;
-    const url = `https://ntfy.sh/${encodeURIComponent(syncTopic)}/sse?since=12h`;
+    const roomKey = deriveCloudTopicBase(roomCode);
+    const activeRole = role || 'staff';
+
+    // 1. Immediately hydrate strongly-consistent room state via HTTP
+    pollCloudRoomState(true);
+
+    // 2. Open Cloudflare Durable Object Hibernatable WebSocket (<50ms real-time broadcast!)
+    const wsBase = PUSH_WORKER_URL.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+    const wsUrl = `${wsBase}/ws?roomKey=${encodeURIComponent(roomKey)}&role=${encodeURIComponent(activeRole)}&deviceId=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(staffName || '')}`;
 
     try {
-      const es = new EventSource(url);
-      sseSource = es;
+      const ws = new WebSocket(wsUrl);
+      cloudWs = ws;
 
-      es.onopen = () => {
+      ws.onopen = () => {
+        cloudWsConnected = true;
+        cloudReconnectAttempt = 0;
         lastCloudActivityTs = Date.now();
         updateConnectionBadges(true);
-        setTimeout(() => { initialLoadCompleted = true; }, 900);
+        clearInterval(cloudPingTimer);
+        cloudPingTimer = setInterval(() => {
+          if (cloudWs && cloudWs.readyState === WebSocket.OPEN) {
+            try { cloudWs.send('ping'); } catch (_) {}
+          }
+        }, 25000);
       };
 
-      es.onmessage = (ev) => {
+      ws.onmessage = (ev) => {
         lastCloudActivityTs = Date.now();
+        if (ev.data === 'pong') return;
         try {
-          const envelope = JSON.parse(ev.data);
-          if (envelope.event !== 'message' || !envelope.message) return;
-          applyCloudEvent(JSON.parse(envelope.message));
-        } catch {}
-      };
-
-      es.onerror = () => {
-        updateConnectionBadges(false);
-        clearTimeout(cloudReconnectTimer);
-        cloudReconnectTimer = setTimeout(() => {
-          if (transportMode === 'cloud') connectCloudSSE();
-        }, 3000);
-      };
-    } catch {
-      updateConnectionBadges(false);
-    }
-  }
-
-  async function pollMissedCloudEvents() {
-    if (transportMode !== 'cloud') return;
-    const syncTopic = `${deriveCloudTopicBase(roomCode)}-sync`;
-    try {
-      const resp = await fetch(`https://ntfy.sh/${encodeURIComponent(syncTopic)}/json?poll=1&since=30m`, { cache: 'no-store' });
-      if (!resp.ok) return;
-      const text = await resp.text();
-      const lines = text.split('\n').filter(Boolean);
-      for (const line of lines) {
-        try {
-          const env = JSON.parse(line);
-          if (env.event === 'message' && env.message) {
-            applyCloudEvent(JSON.parse(env.message));
+          const msg = JSON.parse(ev.data);
+          if (msg && msg.type === 'state') {
+            applyCloudSnapshot(msg, !initialLoadCompleted);
+            initialLoadCompleted = true;
+            updateConnectionBadges(true);
           }
         } catch (_) {}
+      };
+
+      const scheduleReconnect = () => {
+        cloudWsConnected = false;
+        clearInterval(cloudPingTimer);
+        cloudPingTimer = null;
+        updateConnectionBadges(false);
+        const delay = Math.min(8000, 1500 * Math.pow(1.5, Math.min(4, cloudReconnectAttempt++)));
+        clearTimeout(cloudReconnectTimer);
+        cloudReconnectTimer = setTimeout(() => {
+          if (transportMode === 'cloud') connectCloudRealtime();
+        }, delay);
+      };
+
+      ws.onerror = () => {
+        try { ws.close(); } catch (_) {}
+      };
+      ws.onclose = scheduleReconnect;
+    } catch (_) {
+      cloudWsConnected = false;
+      updateConnectionBadges(false);
+    }
+
+    // 3. Belt-and-suspenders HTTP sync: fast 2.5s poll when WS is down, gentle 18s check when WS is open
+    cloudFallbackPollTimer = setInterval(() => {
+      if (transportMode !== 'cloud') return;
+      if (!cloudWsConnected) {
+        pollCloudRoomState(false);
+      } else if (Date.now() - lastCloudActivityTs > 18000) {
+        pollCloudRoomState(false);
       }
-      lastCloudActivityTs = Date.now();
-      updateConnectionBadges(true);
+    }, 2500);
+  }
+
+  async function pollCloudRoomState(isInitial = false) {
+    if (transportMode !== 'cloud') return;
+    const roomKey = deriveCloudTopicBase(roomCode);
+    const activeRole = role || 'staff';
+    try {
+      const resp = await fetch(
+        `${PUSH_WORKER_URL}/room/state?roomKey=${encodeURIComponent(roomKey)}&role=${encodeURIComponent(activeRole)}&deviceId=${encodeURIComponent(deviceId)}`,
+        { cache: 'no-store' }
+      );
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.ok) {
+        lastCloudActivityTs = Date.now();
+        if (typeof data.pushSubscribers === 'number') {
+          nativePushSubscriberCount = data.pushSubscribers;
+        }
+        applyCloudSnapshot(data, isInitial && !initialLoadCompleted);
+        initialLoadCompleted = true;
+        updateConnectionBadges(true);
+      }
     } catch (_) {}
+  }
+
+  function applyCloudSnapshot(snap, suppressEffects = false) {
+    if (!snap) return;
+    const prevWaiting = new Set(seenWaitingAlertIds);
+    const prevAcked = new Set(seenAckedAlertIds);
+
+    if (typeof snap.rev === 'number') {
+      if (snap.rev < lastAppliedRev && Array.isArray(snap.alerts) && snap.alerts.length === 0) {
+        return;
+      }
+      lastAppliedRev = snap.rev;
+    }
+
+    if (Array.isArray(snap.alerts)) {
+      state.alerts = snap.alerts.slice(0, 60);
+      saveCachedAlerts();
+    }
+    if (Array.isArray(snap.buttons) && snap.buttons.length > 0) {
+      state.buttons = snap.buttons;
+      saveCachedButtons();
+    }
+    if (typeof snap.connectedStaffCount === 'number') {
+      state.connectedStaffCount = snap.connectedStaffCount;
+    }
+    if (typeof snap.pushSubscribers === 'number') {
+      nativePushSubscriberCount = snap.pushSubscribers;
+    }
+
+    const newestWaiting = state.alerts.find((a) => a.status === 'waiting');
+    const newlyAcked = state.alerts.find((a) => a.status === 'acknowledged' && !prevAcked.has(a.id));
+
+    state.alerts.forEach((a) => {
+      if (a.status === 'waiting') seenWaitingAlertIds.add(a.id);
+      if (a.status === 'acknowledged') seenAckedAlertIds.add(a.id);
+    });
+
+    if (!suppressEffects && role === 'staff' && newestWaiting && !prevWaiting.has(newestWaiting.id)) {
+      triggerStaffAlertEffects(newestWaiting);
+    }
+    if (!suppressEffects && role === 'pastor' && newlyAcked && prevWaiting.has(newlyAcked.id)) {
+      playTapFeedback();
+      showToast(`✋ ${newlyAcked.responderName || '직원'}님이 [${newlyAcked.title}] 호출을 확인했어요!`);
+    }
+
+    renderAllViews();
   }
 
   function applyServerState(newState, suppressChime) {
@@ -696,75 +861,17 @@
     renderAllViews();
   }
 
-  function applyCloudEvent(ev) {
-    if (!ev || !ev.kind) return;
-
-    if (ev.kind === 'call' && ev.alert) {
-      const exists = state.alerts.find((a) => a.id === ev.alert.id);
-      if (!exists) {
-        state.alerts.unshift(ev.alert);
-        state.alerts = state.alerts.slice(0, 60);
-        saveCachedAlerts();
-        if (initialLoadCompleted && role === 'staff' && ev.alert.status === 'waiting' && !seenWaitingAlertIds.has(ev.alert.id)) {
-          seenWaitingAlertIds.add(ev.alert.id);
-          triggerStaffAlertEffects(ev.alert);
-        } else {
-          seenWaitingAlertIds.add(ev.alert.id);
-        }
-      }
-    } else if (ev.kind === 'respond' && ev.callID) {
-      const target = state.alerts.find((a) => a.id === ev.callID);
-      if (target) {
-        if (ev.action === 'ack') {
-          target.status = 'acknowledged';
-          target.responderName = ev.responderName || '담당 직원';
-          target.acknowledgedAt = ev.at || new Date().toISOString();
-          if (initialLoadCompleted && role === 'pastor') {
-            showToast(`✋ ${target.responderName}님이 [${target.title}] 호출을 확인했어요!`);
-          }
-        } else if (ev.action === 'complete') {
-          target.status = 'completed';
-          if (!target.responderName) target.responderName = ev.responderName || '담당 직원';
-          target.completedAt = ev.at || new Date().toISOString();
-        } else if (ev.action === 'cancel') {
-          target.status = 'cancelled';
-          target.completedAt = ev.at || new Date().toISOString();
-        }
-        saveCachedAlerts();
-      }
-    } else if (ev.kind === 'buttons_sync' && Array.isArray(ev.buttons)) {
-      state.buttons = ev.buttons;
-      saveCachedButtons();
-    } else if (ev.kind === 'clear_completed') {
-      state.alerts = state.alerts.filter((a) => a.status === 'waiting' || a.status === 'acknowledged');
-      saveCachedAlerts();
-    }
-
-    renderAllViews();
-  }
-
-  async function publishCloudEvent(payload, humanPushNotification = null) {
-    const topicBase = deriveCloudTopicBase(roomCode);
-    const syncTopic = `${topicBase}-sync`;
-
-    const resp = await fetch(`https://ntfy.sh/${encodeURIComponent(syncTopic)}`, {
+  async function postCloudRoom(path, bodyObj) {
+    const resp = await fetch(`${PUSH_WORKER_URL}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      body: JSON.stringify(payload)
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomKey: deriveCloudTopicBase(roomCode), ...bodyObj })
     });
-    if (!resp.ok) throw new Error('실시간 클라우드 전송 실패 (인터넷 연결을 확인해 주세요)');
-
-    if (humanPushNotification) {
-      fetch(`https://ntfy.sh/${encodeURIComponent(topicBase)}`, {
-        method: 'POST',
-        headers: {
-          Title: humanPushNotification.title,
-          Priority: humanPushNotification.isUrgent ? 'urgent' : 'high',
-          Tags: humanPushNotification.isUrgent ? 'rotating_light,bell' : 'bell'
-        },
-        body: humanPushNotification.body
-      }).catch(() => {});
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || '실시간 서버 전송에 실패했습니다. 인터넷 연결을 확인해 주세요.');
     }
+    return data;
   }
 
   function updateConnectionBadges(isOnline) {
@@ -774,15 +881,18 @@
     const banner = $('settingsConnBanner');
     updateAutoPushStatusUI();
 
-    if (dot) dot.classList.toggle('online', isOnline);
+    const effectiveOnline = Boolean(isOnline || cloudWsConnected || (Date.now() - lastCloudActivityTs < 35000));
+    if (dot) dot.classList.toggle('online', effectiveOnline);
     if (transportMode === 'local') {
-      if (lbl) lbl.textContent = isOnline ? '교회 Wi-Fi' : '재연결 중';
-      if (sub) sub.textContent = isOnline ? `로컬 실시간 · ${state.serverHostLabel || '연결됨'}` : '교회 Wi-Fi 재연결 중...';
+      if (lbl) lbl.textContent = effectiveOnline ? '교회 Wi-Fi' : '재연결 중';
+      if (sub) sub.textContent = effectiveOnline ? `로컬 실시간 · ${state.serverHostLabel || '연결됨'}` : '교회 Wi-Fi 재연결 중...';
       if (banner) banner.innerHTML = '<b>🌿 교회 Wi-Fi 로컬 실시간 연결됨</b><br/>0.1초 즉시 동기화 중입니다.';
     } else {
-      if (lbl) lbl.textContent = isOnline ? `방 ${roomCode.slice(0, 7)}` : '연결 중';
-      if (sub) sub.textContent = isOnline ? `폰 실시간 채널 · ${roomCode}` : '실시간 채널 연결 중...';
-      if (banner) banner.innerHTML = `<b>📱 폰 단독 실시간 클라우드 모드</b><br/>같은 방 코드(<b>${escapeHtml(roomCode)}</b>)를 쓰는 목사님 폰·직원 폰 전체가 LTE/5G에서도 즉시 연동됩니다.`;
+      if (lbl) lbl.textContent = effectiveOnline ? `실시간 · 직원${state.connectedStaffCount || 0}` : '재연결 중';
+      if (sub) sub.textContent = effectiveOnline
+        ? `Cloudflare 실시간 · 방 [${roomCode}] · 직원 ${state.connectedStaffCount || 0}명`
+        : 'Cloudflare 실시간 채널 재연결 중...';
+      if (banner) banner.innerHTML = `<b>⚡ Cloudflare 실시간 직통 서버 연결됨</b><br/>같은 방 코드(<b>${escapeHtml(roomCode)}</b>)를 쓰는 목사님·직원 폰이 0.1초 실시간 동기화됩니다. (접속 직원 ${state.connectedStaffCount || 0}명 · 잠금푸시 ${nativePushSubscriberCount || 0}대)`;
     }
   }
 
@@ -817,8 +927,8 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error('호출 전송 실패');
-        // Also fire official Cloudflare APNs/FCM lock-screen push to staff phones!
         sendNativeWebPushToRoom({ title: pushTitle, body: pushBody, tag: callTag, urgent: isUrgent });
+        showToast(`${emoji} [${title}] 직원들에게 호출을 보냈습니다!`);
       } else {
         const alertObj = {
           id: makeUID('call'),
@@ -829,15 +939,29 @@
           acknowledgedAt: null,
           completedAt: null
         };
-        applyCloudEvent({ kind: 'call', alert: alertObj });
-        await Promise.allSettled([
-          publishCloudEvent({ kind: 'call', alert: alertObj }),
-          sendNativeWebPushToRoom({ title: pushTitle, body: pushBody, tag: alertObj.id, urgent: isUrgent })
-        ]);
+        seenWaitingAlertIds.add(alertObj.id);
+        state.alerts.unshift(alertObj);
+        state.alerts = state.alerts.slice(0, 60);
+        saveCachedAlerts();
+        renderAllViews();
+
+        const res = await postCloudRoom('/room/call', {
+          alert: alertObj,
+          pushTitle,
+          pushBody
+        });
+        applyCloudSnapshot(res, true);
+
+        const online = Number(res.connectedStaffCount || 0);
+        const pushed = Number(res.pushSent || 0);
+        if (online > 0 || pushed > 0) {
+          showToast(`✅ ${emoji} [${title}] 전달 완료! (실시간 ${online}명 · 잠금푸시 ${pushed}대)`);
+        } else {
+          showToast(`⚠️ [${title}] 전송됨 — 현재 직원 폰이 0대 연결 상태입니다. 직원 폰에서 [직원용] 화면을 열어주세요!`);
+        }
       }
-      showToast(`${emoji} [${title}] 직원들에게 호출·잠금푸시를 보냈습니다!`);
     } catch (e) {
-      showToast(e.message);
+      showToast('❌ ' + (e && e.message ? e.message : '호출 전송 오류'));
     }
   }
 
@@ -853,9 +977,9 @@
         });
         if (!res.ok) throw new Error('응답 전송 실패');
       } else {
-        const ev = { kind: 'respond', callID, action, responderName: responder, at: new Date().toISOString() };
-        applyCloudEvent(ev);
-        await publishCloudEvent(ev);
+        const at = new Date().toISOString();
+        const res = await postCloudRoom('/room/respond', { callID, action, responderName: responder, at });
+        applyCloudSnapshot(res, true);
       }
       if (action === 'ack') showToast(`✋ "${responder}" 확인 완료! 목사님께 전달되었습니다.`);
       else if (action === 'complete') showToast('✅ 처리 완료로 기록되었습니다.');
@@ -894,7 +1018,7 @@
         }
         saveCachedButtons();
         renderAllViews();
-        await publishCloudEvent({ kind: 'buttons_sync', buttons: state.buttons }).catch(() => {});
+        await postCloudRoom('/room/buttons', { buttons: state.buttons }).catch(() => {});
       }
       $('buttonEditorModal').style.display = 'none';
       showToast(editingButtonId ? '호출 버튼을 수정했습니다.' : `🌿 [${label}] 새 호출 버튼이 추가되었습니다!`);
@@ -911,7 +1035,7 @@
         state.buttons = state.buttons.filter((b) => b.id !== id);
         saveCachedButtons();
         renderAllViews();
-        await publishCloudEvent({ kind: 'buttons_sync', buttons: state.buttons }).catch(() => {});
+        await postCloudRoom('/room/buttons', { buttons: state.buttons }).catch(() => {});
       }
       $('buttonEditorModal').style.display = 'none';
       showToast('호출 버튼을 삭제했습니다.');
@@ -925,8 +1049,8 @@
       if (transportMode === 'local') {
         await fetch('/api/alerts/completed', { method: 'DELETE' });
       } else {
-        applyCloudEvent({ kind: 'clear_completed' });
-        await publishCloudEvent({ kind: 'clear_completed' }).catch(() => {});
+        const res = await postCloudRoom('/room/clear-completed', {});
+        applyCloudSnapshot(res, true);
       }
       showToast('완료된 호출 기록을 정리했습니다.');
     } catch (e) {
@@ -1020,8 +1144,12 @@
       if (nativePushSubscribed) unregisterNativeWebPush();
     }
 
-    if (transportMode === 'local') {
-      connectLocalSSE();
+    if (bootCompleted) {
+      if (transportMode === 'local') {
+        connectLocalSSE();
+      } else if (role) {
+        connectCloudRealtime();
+      }
     }
     switchTab('call');
   }
@@ -1042,9 +1170,13 @@
 
   function renderPastorScreen() {
     const pill = $('pastorStaffCountPill');
+    const onlineCnt = Number(state.connectedStaffCount || 0);
+    const pushCnt = Number(nativePushSubscriberCount || 0);
     pill.textContent = transportMode === 'local'
-      ? `직원 ${state.connectedStaffCount || 0}명 연결됨`
-      : `방 [${roomCode}] 실시간`;
+      ? `직원 ${onlineCnt}명 연결됨`
+      : (onlineCnt > 0 || pushCnt > 0)
+        ? `직원 ${onlineCnt}명 접속 · 푸시 ${pushCnt}대`
+        : `⚠️ 연결 직원 0명 (방 ${roomCode})`;
 
     const activeStack = $('pastorActiveStack');
     const activeCalls = (state.alerts || []).filter((a) => a.status === 'waiting' || a.status === 'acknowledged');
@@ -1386,15 +1518,33 @@
       if (soundEnabled) playChime(false);
       showToast(soundEnabled ? '알림음이 켜졌습니다.' : '예배 중 무음(화면 점멸·진동) 모드로 전환했습니다.');
     });
+    if ($('unlockAudioHint')) {
+      $('unlockAudioHint').addEventListener('click', () => {
+        if (role === 'staff' && !isIOSNonSafariBrowser() && !isIOSBrowserNotInstalled()) {
+          enableAutomaticLockScreenAlerts(true);
+        }
+      });
+    }
+
     $('staffLockPushBtn').addEventListener('click', () => {
-      if (bgKeepAliveEnabled && bgKeepAliveRunning) {
-        bgKeepAliveEnabled = false;
-        safeStorageSet('churchcall_bg_keepalive', 'off');
-        stopBackgroundKeepAlive();
-        showToast('잠금화면 백그라운드 대기를 껐습니다.');
-      } else {
-        enableAutomaticLockScreenAlerts(true);
+      if (nativePushSubscribed) {
+        showToast('🔔 공식 잠금화면 푸시(APNs/FCM)가 정상 켜져 있습니다!');
+        return;
       }
+      if (isIOSNonSafariBrowser()) {
+        const u = new URL(window.location.href);
+        u.search = '';
+        u.searchParams.set('role', 'staff');
+        u.searchParams.set('room', roomCode);
+        navigator.clipboard?.writeText(u.toString()).catch(() => {});
+        showToast('📋 복사 완료! 아이폰 Safari에 붙여넣고 [공유(□↑) → 홈 화면에 추가]로 열면 잠금푸시가 켜집니다.');
+        return;
+      }
+      if (bgKeepAliveEnabled && bgKeepAliveRunning && isIOSBrowserNotInstalled()) {
+        showToast('📱 아이폰 Safari 하단 공유(□↑) → [홈 화면에 추가] 후 열면 화면을 꺼도 공식 푸시가 옵니다!');
+        return;
+      }
+      enableAutomaticLockScreenAlerts(true);
     });
     $('staffWakeLockBtn').addEventListener('click', toggleWakeLock);
     $('staffTestSoundBtn').addEventListener('click', async () => {
@@ -1419,7 +1569,10 @@
       safeStorageSet('churchcall_room_code', roomCode);
       if (transportMode === 'cloud') {
         initialLoadCompleted = false;
-        connectCloudSSE();
+        lastAppliedRev = -1;
+        seenWaitingAlertIds.clear();
+        seenAckedAlertIds.clear();
+        connectCloudRealtime();
       }
       if (role === 'staff') registerNativeWebPush(false);
       updateConnectionBadges(true);
@@ -1439,6 +1592,15 @@
         showToast(res && res.sent > 0 ? `✅ 공식 푸시 발송 성공 (${res.sent}대 수신)!` : '✅ 테스트 푸시를 전송했습니다!');
         return;
       }
+      if (isIOSNonSafariBrowser()) {
+        const u = new URL(window.location.href);
+        u.search = '';
+        u.searchParams.set('role', 'staff');
+        u.searchParams.set('room', roomCode);
+        navigator.clipboard?.writeText(u.toString()).catch(() => {});
+        showToast('📋 복사 완료! 아이폰 Safari 주소창에 붙여넣고 [공유(□↑) → 홈 화면에 추가]로 열어주세요.');
+        return;
+      }
       await enableAutomaticLockScreenAlerts(true);
     });
 
@@ -1446,8 +1608,8 @@
     const handleWakeSync = () => {
       if (document.visibilityState === 'visible') {
         if (transportMode === 'cloud') {
-          pollMissedCloudEvents();
-          if (Date.now() - lastCloudActivityTs > 25000) connectCloudSSE();
+          pollCloudRoomState(false);
+          if (!cloudWsConnected || Date.now() - lastCloudActivityTs > 25000) connectCloudRealtime();
         }
         if (role === 'staff' && bgKeepAliveEnabled && !bgKeepAliveRunning && audioUnlocked) {
           startBackgroundKeepAlive();
@@ -1458,16 +1620,16 @@
     window.addEventListener('pageshow', handleWakeSync);
     window.addEventListener('online', () => {
       if (transportMode === 'cloud') {
-        connectCloudSSE();
-        pollMissedCloudEvents();
+        connectCloudRealtime();
       }
     });
-    // Background heartbeat every 25s keeps Staff connected even if SSE dropped quietly
-    setInterval(() => {
-      if (role === 'staff' && transportMode === 'cloud') {
-        pollMissedCloudEvents();
-      }
-    }, 25000);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        if (ev.data && ev.data.type === 'push_wakeup' && transportMode === 'cloud') {
+          pollCloudRoomState(false);
+        }
+      });
+    }
 
     $('settingsResetBtnsBtn').addEventListener('click', async () => {
       if (transportMode === 'local') {
@@ -1476,7 +1638,7 @@
         state.buttons = DEFAULT_BUTTONS.map((b) => ({ ...b }));
         saveCachedButtons();
         renderAllViews();
-        await publishCloudEvent({ kind: 'buttons_sync', buttons: state.buttons }).catch(() => {});
+        await postCloudRoom('/room/buttons', { buttons: state.buttons }).catch(() => {});
       }
       showToast('기본 10개 호출 버튼으로 복원했습니다.');
     });
@@ -1503,5 +1665,6 @@
     selectRole('', false);
   }
 
+  bootCompleted = true;
   detectTransportAndConnect();
 })();

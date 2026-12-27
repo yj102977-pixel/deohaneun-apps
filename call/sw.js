@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deohaneun-call-v5';
+const CACHE_NAME = 'deohaneun-call-v6';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -54,6 +54,10 @@ self.addEventListener('push', (event) => {
       if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
         try { await self.navigator.setAppBadge(1); } catch (_) {}
       }
+      try {
+        const openClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const c of openClients) c.postMessage({ type: 'push_wakeup' });
+      } catch (_) {}
       await self.registration.showNotification(data.title, {
         body: data.body,
         icon: './icon.svg',
