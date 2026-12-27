@@ -1,8 +1,8 @@
-const CACHE_NAME = 'deohaneun-call-v12';
+const CACHE_NAME = 'deohaneun-call-v13';
 const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
-const ASSETS = ['./', './index.html', './styles.css?v=12', './app.js?v=12', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const ASSETS = ['./', './index.html', './styles.css?v=13', './app.js?v=13', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
-async function forceClearAllBadgesAndNotifications() {
+async function forceClearAllBadgesAndNotifications(closeExisting = true) {
   if (self.navigator) {
     if (typeof self.navigator.clearAppBadge === 'function') {
       try { await self.navigator.clearAppBadge(); } catch (_) {}
@@ -11,6 +11,7 @@ async function forceClearAllBadgesAndNotifications() {
       try { await self.navigator.setAppBadge(0); } catch (_) {}
     }
   }
+  if (!closeExisting) return;
   try {
     const notes = await self.registration.getNotifications();
     for (const n of notes) {
@@ -37,7 +38,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'clear_badge') {
-    e.waitUntil(forceClearAllBadgesAndNotifications());
+    // Clear badge immediately without cutting off an active incoming vibration
+    e.waitUntil(forceClearAllBadgesAndNotifications(false));
   }
 });
 
@@ -100,10 +102,11 @@ self.addEventListener('push', (event) => {
         body: data.body,
         icon: './icon-192.png',
         badge: './icon-192.png',
-        tag: data.tag || 'churchcall-alert',
+        tag: 'push-' + (data.tag || 'churchcall-alert'),
         renotify: true,
+        silent: false,
         requireInteraction: true,
-        vibrate: data.urgent ? [260, 100, 260, 100, 420] : [200, 90, 240],
+        vibrate: data.urgent ? [320, 110, 320, 110, 480] : [260, 110, 300],
         data: { url: data.url || './?role=staff' }
       });
     })()

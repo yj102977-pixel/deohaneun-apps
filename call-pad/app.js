@@ -41,7 +41,7 @@
     deviceId: safeGet('churchcall_pad_device_id') || '',
     unlocked: false,
     pinMode: 'verify', // 'setup' | 'verify' | 'change'
-    dockPos: safeGet('churchcall_pad_dock_pos') || 'right', // 'right' | 'bottom'
+    handlePos: loadSavedHandlePos(), // { xRatio: 0..1, yRatio: 0..1 } anywhere on screen!
     drawerOpen: false,
     editMode: false,
     autoCollapse: safeGet('churchcall_pad_autoclose') !== 'off',
@@ -85,6 +85,47 @@
   // ========================================================================
   function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
   function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+
+  function loadSavedHandlePos() {
+    try {
+      const raw = safeGet('churchcall_pad_pos_xy');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.xRatio === 'number' && typeof p.yRatio === 'number') {
+          return {
+            xRatio: Math.max(0, Math.min(1, p.xRatio)),
+            yRatio: Math.max(0, Math.min(1, p.yRatio))
+          };
+        }
+      }
+    } catch (_) {}
+    return { xRatio: 0.98, yRatio: 0.50 }; // Default: right edge center
+  }
+
+  function saveHandlePos() {
+    safeSet('churchcall_pad_pos_xy', JSON.stringify(state.handlePos));
+  }
+
+  // Real Apple Taptic Engine Haptic on iOS/iPadOS 17.4+ Safari/PWA + Android vibrate
+  let appleHapticLabel = null;
+  function triggerTapHaptic() {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(40); } catch (_) {}
+    }
+    try {
+      if (!appleHapticLabel && typeof document !== 'undefined') {
+        const lbl = document.createElement('label');
+        lbl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none;';
+        const inp = document.createElement('input');
+        inp.type = 'checkbox';
+        inp.setAttribute('switch', '');
+        lbl.appendChild(inp);
+        document.body.appendChild(lbl);
+        appleHapticLabel = lbl;
+      }
+      if (appleHapticLabel) appleHapticLabel.click();
+    } catch (_) {}
+  }
 
   function escapeHtml(s) {
     return String(s || '')
@@ -511,7 +552,7 @@
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error('send_err');
       applyRoomSnapshot(data);
-      if (navigator.vibrate) navigator.vibrate(40);
+      triggerTapHaptic();
       showToast(`${alert.emoji} [${alert.title}] 호출 전송 완료!`);
 
       if (state.autoCollapse && state.drawerOpen) {
@@ -637,20 +678,35 @@
   }
 
   function applyDockPosition() {
-    const isBottom = state.dockPos === 'bottom';
     const hw = $('floatingHandleWrap');
     const dr = $('overlayDrawer');
-    if (hw) {
-      hw.classList.toggle('pos-right', !isBottom);
-      hw.classList.toggle('pos-bottom', isBottom);
-      if (isBottom) hw.style.top = '';
-    }
+    if (!hw) return;
+
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rect = hw.getBoundingClientRect();
+    const hwW = Math.max(66, rect.width || 68);
+    const hwH = Math.max(78, rect.height || 82);
+    const minX = 10;
+    const maxX = Math.max(minX, vw - hwW - 10);
+    const minY = 66;
+    const maxY = Math.max(minY, vh - hwH - 14);
+
+    const px = Math.round(minX + (maxX - minX) * state.handlePos.xRatio);
+    const py = Math.round(minY + (maxY - minY) * state.handlePos.yRatio);
+    hw.style.left = `${px}px`;
+    hw.style.top = `${py}px`;
+
+    // Smartly anchor the expanded call drawer near the handle (left / right / bottom)!
     if (dr) {
-      dr.classList.toggle('pos-right', !isBottom);
-      dr.classList.toggle('pos-bottom', isBottom);
-    }
-    if ($('dockPosToggleBtn')) {
-      $('dockPosToggleBtn').textContent = isBottom ? '📍 하단 버튼' : '📍 우측 버튼';
+      dr.classList.remove('pos-right', 'pos-left', 'pos-bottom');
+      if (state.handlePos.yRatio > 0.78 && state.handlePos.xRatio > 0.25 && state.handlePos.xRatio < 0.75) {
+        dr.classList.add('pos-bottom');
+      } else if (state.handlePos.xRatio < 0.42) {
+        dr.classList.add('pos-left');
+      } else {
+        dr.classList.add('pos-right');
+      }
     }
   }
 
@@ -781,7 +837,7 @@
   }
 
   // ========================================================================
-  // Draggable Right-Edge Floating Handle (Drag vertically anywhere along PDF!)
+  // Free 360-Degree 2D Draggable Floating Handle (Anywhere on iPad Screen!)
   // ========================================================================
   function setupDraggableHandle() {
     const wrap = $('floatingHandleWrap');
@@ -790,34 +846,61 @@
 
     let dragging = false;
     let moved = false;
-    let startY = 0;
+    let startClientX = 0;
+    let startClientY = 0;
+    let startLeft = 0;
     let startTop = 0;
 
     btn.addEventListener('pointerdown', (e) => {
-      if (state.dockPos !== 'right') return;
       dragging = true;
       moved = false;
-      startY = e.clientY;
-      startTop = wrap.getBoundingClientRect().top + wrap.getBoundingClientRect().height / 2;
+      startClientX = e.clientX;
+      startClientY = e.clientY;
+      const rect = wrap.getBoundingClientRect();
+      startLeft = rect.left;
+      startTop = rect.top;
+      wrap.classList.add('dragging');
       try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     });
 
     btn.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dy = e.clientY - startY;
-      if (Math.abs(dy) > 8) moved = true;
+      const dx = e.clientX - startClientX;
+      const dy = e.clientY - startClientY;
+      if (Math.hypot(dx, dy) > 8) moved = true;
       if (!moved) return;
-      const clamped = Math.max(96, Math.min(window.innerHeight - 64, startTop + dy));
-      wrap.style.top = `${clamped}px`;
+
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const rect = wrap.getBoundingClientRect();
+      const hwW = Math.max(66, rect.width || 68);
+      const hwH = Math.max(78, rect.height || 82);
+      const minX = 10;
+      const maxX = Math.max(minX, vw - hwW - 10);
+      const minY = 66;
+      const maxY = Math.max(minY, vh - hwH - 14);
+
+      const nextLeft = Math.max(minX, Math.min(maxX, startLeft + dx));
+      const nextTop = Math.max(minY, Math.min(maxY, startTop + dy));
+      wrap.style.left = `${Math.round(nextLeft)}px`;
+      wrap.style.top = `${Math.round(nextTop)}px`;
+
+      state.handlePos = {
+        xRatio: maxX > minX ? (nextLeft - minX) / (maxX - minX) : 1,
+        yRatio: maxY > minY ? (nextTop - minY) / (maxY - minY) : 0.5
+      };
     });
 
     const endDrag = (e) => {
       if (!dragging) return;
       dragging = false;
+      wrap.classList.remove('dragging');
       try { btn.releasePointerCapture(e.pointerId); } catch (_) {}
       if (moved) {
+        saveHandlePos();
+        applyDockPosition();
         btn.dataset.justDragged = '1';
-        setTimeout(() => { btn.dataset.justDragged = ''; }, 120);
+        setTimeout(() => { btn.dataset.justDragged = ''; }, 140);
       }
     };
     btn.addEventListener('pointerup', endDrag);
@@ -825,6 +908,7 @@
 
     btn.addEventListener('click', () => {
       if (btn.dataset.justDragged === '1') return;
+      triggerTapHaptic();
       setDrawerOpen(!state.drawerOpen);
     });
   }
@@ -935,12 +1019,12 @@
       } catch (_) {}
     });
 
-    // Dock position & drawer controls
-    $('dockPosToggleBtn')?.addEventListener('click', () => {
-      state.dockPos = state.dockPos === 'right' ? 'bottom' : 'right';
-      safeSet('churchcall_pad_dock_pos', state.dockPos);
+    // Dock position reset & drawer controls
+    $('dockPosResetBtn')?.addEventListener('click', () => {
+      state.handlePos = { xRatio: 0.98, yRatio: 0.50 };
+      saveHandlePos();
       applyDockPosition();
-      showToast(state.dockPos === 'bottom' ? '▼ 호출 버튼을 하단으로 옮겼습니다.' : '▶ 호출 버튼을 우측으로 옮겼습니다.');
+      showToast('📍 호출 버튼을 기본 우측 위치로 되돌렸습니다. (길게 끌어 어디든 이동 가능)');
     });
     $('openQuickCallDirectBtn')?.addEventListener('click', () => setDrawerOpen(true));
     $('overlayScrim')?.addEventListener('click', () => setDrawerOpen(false));
@@ -1030,10 +1114,16 @@
       checkPastorAuthAndBoot();
     });
     $('setPosRightBtn')?.addEventListener('click', () => {
-      state.dockPos = 'right'; safeSet('churchcall_pad_dock_pos', 'right'); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.98, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+    });
+    $('setPosLeftBtn')?.addEventListener('click', () => {
+      state.handlePos = { xRatio: 0.02, yRatio: 0.50 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
     });
     $('setPosBottomBtn')?.addEventListener('click', () => {
-      state.dockPos = 'bottom'; safeSet('churchcall_pad_dock_pos', 'bottom'); applyDockPosition(); $('settingsModal').classList.add('hidden');
+      state.handlePos = { xRatio: 0.50, yRatio: 0.96 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
+    });
+    $('setPosBottomRightBtn')?.addEventListener('click', () => {
+      state.handlePos = { xRatio: 0.96, yRatio: 0.94 }; saveHandlePos(); applyDockPosition(); $('settingsModal').classList.add('hidden');
     });
     $('openChangePinBtn')?.addEventListener('click', () => {
       $('settingsModal').classList.add('hidden');
@@ -1041,7 +1131,10 @@
     });
 
     // Resize & Visibility Catch-up
-    window.addEventListener('resize', updateResponsiveLayout);
+    window.addEventListener('resize', () => {
+      updateResponsiveLayout();
+      applyDockPosition();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.unlocked) {
         pollRoomState();

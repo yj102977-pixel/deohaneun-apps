@@ -353,21 +353,20 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   background: #fff;
 }
 
-/* ==================== FLOATING OVERLAY HANDLE (RIGHT OR BOTTOM!) ==================== */
+/* ==================== FREE-2D DRAGGABLE FLOATING OVERLAY HANDLE ==================== */
 .floating-handle-wrap {
   position: fixed;
   z-index: 120;
-  transition: left 0.2s ease, right 0.2s ease, bottom 0.2s ease;
+  left: 0;
+  top: 0;
+  will-change: transform, left, top;
 }
-.floating-handle-wrap.pos-right {
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+.floating-handle-wrap.dragging {
+  transition: none !important;
 }
-.floating-handle-wrap.pos-bottom {
-  left: 50%;
-  bottom: calc(16px + var(--safe-bottom));
-  transform: translateX(-50%);
+.floating-handle-wrap.dragging .floating-call-handle {
+  transform: scale(1.06);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.7), 0 18px 42px rgba(0, 0, 0, 0.6), 0 0 32px rgba(52, 211, 153, 0.75);
 }
 
 .floating-call-handle {
@@ -376,29 +375,31 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 14px 12px;
+  gap: 2px;
+  padding: 10px 12px 12px;
   min-width: 64px;
   border-radius: 26px;
-  border: 1.5px solid rgba(167, 243, 208, 0.8);
-  background: linear-gradient(155deg, rgba(16, 185, 129, 0.92), rgba(5, 150, 105, 0.88));
+  border: 1.5px solid rgba(167, 243, 208, 0.85);
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.94), rgba(5, 150, 105, 0.90));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   color: #ffffff;
-  cursor: pointer;
+  cursor: grab;
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 24px rgba(16, 185, 129, 0.45);
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.12s ease;
 }
-.floating-handle-wrap.pos-bottom .floating-call-handle {
-  flex-direction: row;
-  padding: 12px 24px;
-  border-radius: 999px;
-  gap: 9px;
+.floating-call-handle:active { cursor: grabbing; }
+.fh-grip {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: rgba(236, 253, 245, 0.7);
+  line-height: 1;
 }
-.floating-call-handle:active { transform: scale(0.95); }
-.fh-icon { font-size: 24px; line-height: 1; }
-.fh-label { font-size: 13.5px; font-weight: 900; letter-spacing: -0.01em; }
+.fh-icon { font-size: 23px; line-height: 1.05; }
+.fh-label { font-size: 13px; font-weight: 900; letter-spacing: -0.01em; }
 .fh-status-pill {
   font-size: 10px;
   font-weight: 900;
@@ -406,7 +407,7 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   border-radius: 999px;
   background: #fef08a;
   color: #0f172a;
-  max-width: 90px;
+  max-width: 92px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -427,14 +428,21 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   flex-direction: column;
   gap: 11px;
   padding: 16px;
-  background: rgba(6, 26, 19, 0.88);
-  border: 1.5px solid rgba(110, 231, 183, 0.48);
+  background: rgba(6, 26, 19, 0.90);
+  border: 1.5px solid rgba(110, 231, 183, 0.5);
   overflow-y: auto;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .overlay-drawer.pos-right {
   top: calc(64px + var(--safe-top));
   right: 12px;
+  bottom: calc(14px + var(--safe-bottom));
+  width: min(410px, calc(100vw - 24px));
+  border-radius: 26px;
+}
+.overlay-drawer.pos-left {
+  top: calc(64px + var(--safe-top));
+  left: 12px;
   bottom: calc(14px + var(--safe-bottom));
   width: min(410px, calc(100vw - 24px));
   border-radius: 26px;

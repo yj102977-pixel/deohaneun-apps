@@ -2,13 +2,19 @@ package com.deohaneun.churchcall;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -75,7 +81,6 @@ public class MainActivity extends Activity {
         setContentView(webView);
         webView.loadUrl(APP_URL);
 
-        // Resume Staff background listener if previously configured as staff
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         if ("staff".equals(prefs.getString("role", ""))) {
             startWatchService(
@@ -121,6 +126,44 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private void triggerNativeVibration(String kind) {
+        try {
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) vib = vm.getDefaultVibrator();
+            }
+            if (vib == null) {
+                vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib == null || !vib.hasVibrator()) return;
+
+            VibrationEffect eff;
+            if ("tap".equals(kind)) {
+                eff = VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE);
+            } else if ("urgent".equals(kind)) {
+                eff = VibrationEffect.createWaveform(new long[]{0, 320, 120, 320, 120, 480}, -1);
+            } else {
+                eff = VibrationEffect.createWaveform(new long[]{0, 260, 110, 300}, -1);
+            }
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                    .setUsage("tap".equals(kind) ? VibrationAttributes.USAGE_TOUCH : VibrationAttributes.USAGE_COMMUNICATION_REQUEST)
+                    .build();
+                vib.vibrate(eff, attrs);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                AudioAttributes aa = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+                vib.vibrate(eff, aa);
+            } else {
+                vib.vibrate(250);
+            }
+        } catch (Exception ignored) {}
+    }
+
     public class NativeBridge {
         @JavascriptInterface
         public void syncConfig(String role, String roomKey, String deviceId) {
@@ -139,6 +182,11 @@ public class MainActivity extends Activity {
             } else {
                 stopWatchService();
             }
+        }
+
+        @JavascriptInterface
+        public void vibrate(String kind) {
+            triggerNativeVibration(kind != null ? kind : "normal");
         }
     }
 }

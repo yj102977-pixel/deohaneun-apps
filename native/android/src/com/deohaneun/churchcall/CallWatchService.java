@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
@@ -12,8 +13,10 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,14 +30,12 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Native Android Background Service for Staff Phones.
- * Watches Cloudflare Durable Object room state every 3 seconds even when screen is locked,
- * firing a high-priority heads-up lock-screen notification + sound + vibration immediately!
+ * Native Android Background Service for Staff Phones (v2 — VibratorManager + Fresh Vibration Channel).
  */
 public class CallWatchService extends Service {
     private static final String WORKER_URL = "https://churchcall-push.yj102977.workers.dev";
     private static final String CH_BG = "churchcall_bg_status";
-    private static final String CH_ALERT = "churchcall_live_alert";
+    private static final String CH_ALERT = "churchcall_live_alert_v2";
 
     private volatile boolean running = false;
     private volatile String roomKey = "churchcall-1xxiq6qpjoimr";
@@ -103,11 +104,11 @@ public class CallWatchService extends Service {
         nm.createNotificationChannel(bg);
 
         NotificationChannel alert = new NotificationChannel(
-            CH_ALERT, "목사님 실시간 호출 알림", NotificationManager.IMPORTANCE_HIGH
+            CH_ALERT, "목사님 실시간 호출 알림 (진동)", NotificationManager.IMPORTANCE_HIGH
         );
-        alert.setDescription("목사님 호출 시 잠금화면 팝업과 알림음을 울립니다.");
+        alert.setDescription("목사님 호출 시 잠금화면 팝업과 강한 진동·알림음을 울립니다.");
         alert.enableVibration(true);
-        alert.setVibrationPattern(new long[]{0, 260, 120, 260, 120, 380});
+        alert.setVibrationPattern(new long[]{0, 320, 120, 320, 120, 480});
         alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
         AudioAttributes attrs = new AudioAttributes.Builder()
@@ -128,7 +129,7 @@ public class CallWatchService extends Service {
             ? new Notification.Builder(this, CH_BG)
             : new Notification.Builder(this);
         return b.setContentTitle("더하는교회호출 · 실시간 수신 대기 중")
-            .setContentText("화면이 꺼져도 목사님 호출을 즉시 알림으로 받습니다.")
+            .setContentText("화면이 꺼져도 목사님 호출을 진동·알림으로 즉시 받습니다.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -143,7 +144,7 @@ public class CallWatchService extends Service {
                 HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 ChurchCallAndroid/1.0");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 ChurchCallAndroid/1.1");
                 if (conn.getResponseCode() == 200) {
                     BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
                     StringBuilder sb = new StringBuilder();
@@ -214,11 +215,28 @@ public class CallWatchService extends Service {
         nm.notify(2000 + (Math.abs(callId.hashCode()) % 500), b.build());
 
         try {
-            Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) vib = vm.getDefaultVibrator();
+            }
+            if (vib == null) {
+                vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
             if (vib != null && vib.hasVibrator()) {
-                long[] pat = urgent ? new long[]{0, 300, 100, 300, 100, 450} : new long[]{0, 220, 100, 260};
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib.vibrate(VibrationEffect.createWaveform(pat, -1));
+                long[] pat = urgent ? new long[]{0, 320, 120, 320, 120, 480} : new long[]{0, 260, 110, 300};
+                VibrationEffect eff = VibrationEffect.createWaveform(pat, -1);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_COMMUNICATION_REQUEST)
+                        .build();
+                    vib.vibrate(eff, attrs);
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    AudioAttributes aa = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                    vib.vibrate(eff, aa);
                 } else {
                     vib.vibrate(pat, -1);
                 }

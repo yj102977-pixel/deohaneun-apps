@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=1" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
   <div class="aurora-bg" aria-hidden="true">
@@ -100,7 +100,7 @@
       </div>
 
       <div class="tb-right">
-        <button id="dockPosToggleBtn" class="btn-glass-xs" type="button" title="호출 버튼 위치 전환 (우측 / 하단)">📍 우측 버튼</button>
+        <button id="dockPosResetBtn" class="btn-glass-xs" type="button" title="호출 버튼을 기본 우측 위치로 되돌립니다">📍 위치 초기화</button>
         <div class="conn-chip" id="connChip">
           <span class="live-dot" id="connDot"></span>
           <span id="connText">연결 중...</span>
@@ -133,15 +133,12 @@
 
           <div class="desk-platform-box">
             <div class="dp-col">
-              <div class="dp-title">🤖 갤럭시 탭 (안드로이드 패드) — 타 앱 위 진짜 오버레이</div>
-              <p>삼성노트·PDF 앱·성경 앱 등 <b>다른 앱 화면 위</b>에 호출 버튼을 띄우려면 전용 안드로이드 패드 앱을 설치하세요.</p>
-              <a class="btn-android-dl" href="https://github.com/yj102977-pixel/deohaneun-apps/releases/download/pad-v1.0.0/DeohaneunChurchCall_Pad.apk" target="_blank" rel="noopener">
-                🤖 패드 전용 오버레이 앱(.apk) 다운로드
-              </a>
+              <div class="dp-title">🍎 아이패드 방법 1 — 설교 PDF 위 자유 이동 오버레이 (추천)</div>
+              <p>위 <b>[📄 설교원고 PDF / 사진 열기]</b>로 설교원고·예배순서를 열면, 초록색 <b>[🌿 호출]</b> 버튼을 <b>손가락·애플펜슬로 화면 어디든(우측·좌측·하단) 자유롭게 끌어</b> 놓을 수 있습니다.</p>
             </div>
             <div class="dp-col">
-              <div class="dp-title">🍎 아이패드 (iPadOS) 사용 팁</div>
-              <p>1) 위 <b>[📄 설교 PDF 열기]</b>로 원고를 열면 앱 전환 없이 우측 버튼으로 바로 호출<br/>2) 굿노트 사용 시 사파리 <b>홈 화면에 추가</b> 후 <b>Slide Over(우측 스와이프)</b>로 띄워 사용</p>
+              <div class="dp-title">🍎 아이패드 방법 2 — 굿노트/PDF 앱 위 Slide Over</div>
+              <p>굿노트·애플북스를 그대로 쓰실 때는 Safari 공유(<code>□↑</code>) → <b>홈 화면에 추가</b> 후, 굿노트 화면에서 <b>Slide Over(오른쪽 스와이프)</b>로 이 패드 앱을 띄우면 세로형 빠른 호출 리모컨으로 자동 전환됩니다.</p>
             </div>
           </div>
         </div>
@@ -170,10 +167,10 @@
       </div>
     </main>
 
-    <!-- ==================== FLOATING OVERLAY HANDLE (RIGHT EDGE OR BOTTOM BAR) ==================== -->
-    <div id="floatingHandleWrap" class="floating-handle-wrap pos-right">
-      <button id="floatingCallHandle" class="floating-call-handle" type="button" aria-expanded="false">
-        <span class="fh-glow"></span>
+    <!-- ==================== FREE-2D DRAGGABLE FLOATING OVERLAY HANDLE ==================== -->
+    <div id="floatingHandleWrap" class="floating-handle-wrap">
+      <button id="floatingCallHandle" class="floating-call-handle" type="button" aria-expanded="false" title="탭해서 호출 열기 · 길게 끌어 화면 어디든 이동">
+        <span class="fh-grip" aria-hidden="true">⋮⋮</span>
         <span class="fh-icon">🌿</span>
         <span class="fh-label">호출</span>
         <span id="fhStatusPill" class="fh-status-pill hidden"></span>
@@ -289,10 +286,14 @@
         </div>
 
         <div class="field-box">
-          <label>호출 버튼 위치</label>
+          <label>플로팅 호출 버튼 위치 (화면 어디든 손가락으로 끌어 이동 가능)</label>
           <div class="two-btn-row">
-            <button id="setPosRightBtn" class="btn-glass-sm" type="button">▶ 우측 가장자리 플로팅</button>
-            <button id="setPosBottomBtn" class="btn-glass-sm" type="button">▼ 하단 중앙 플로팅</button>
+            <button id="setPosRightBtn" class="btn-glass-sm" type="button">▶ 우측 중앙으로</button>
+            <button id="setPosLeftBtn" class="btn-glass-sm" type="button">◀ 좌측 중앙으로</button>
+          </div>
+          <div class="two-btn-row" style="margin-top:7px;">
+            <button id="setPosBottomBtn" class="btn-glass-sm" type="button">▼ 하단 중앙으로</button>
+            <button id="setPosBottomRightBtn" class="btn-glass-sm" type="button">↘ 우측 하단으로</button>
           </div>
         </div>
 
@@ -318,6 +319,6 @@
 
   <!-- Mozilla PDF.js for crisp in-browser sermon PDF rendering (falls back to native embed if offline) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./app.js?v=1"></script>
+  <script src="./app.js?v=2"></script>
 </body>
 </html>

@@ -864,10 +864,11 @@
       body,
       icon: './icon-192.png',
       badge: './icon-192.png',
-      tag: tag || 'churchcall',
+      tag: 'local-' + (tag || 'churchcall'),
       renotify: true,
+      silent: false,
       requireInteraction: true,
-      vibrate: isUrgent ? [260, 100, 260, 100, 400] : [200, 90, 240],
+      vibrate: isUrgent ? [320, 110, 320, 110, 480] : [260, 110, 300],
       data: { url: './?role=staff' }
     };
 
@@ -932,7 +933,50 @@
     });
   }
 
+  let appleTapticLabel = null;
+  function triggerAppleTaptic() {
+    try {
+      if (!appleTapticLabel && typeof document !== 'undefined') {
+        const lbl = document.createElement('label');
+        lbl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none;';
+        const inp = document.createElement('input');
+        inp.type = 'checkbox';
+        inp.setAttribute('switch', '');
+        lbl.appendChild(inp);
+        document.body.appendChild(lbl);
+        appleTapticLabel = lbl;
+      }
+      if (appleTapticLabel) appleTapticLabel.click();
+    } catch (_) {}
+  }
+
+  function triggerDeviceVibration(kind = 'normal') {
+    // 1. Native Android APK bridge (bypasses Android WebView vibrate restriction!)
+    if (typeof window !== 'undefined' && window.ChurchCallAndroid && typeof window.ChurchCallAndroid.vibrate === 'function') {
+      try {
+        window.ChurchCallAndroid.vibrate(kind);
+        return true;
+      } catch (_) {}
+    }
+    // 2. Standard Android Chrome / Web Vibration API
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        const pat = kind === 'urgent'
+          ? [320, 120, 320, 120, 480]
+          : (kind === 'tap' ? 45 : [260, 110, 300]);
+        navigator.vibrate(pat);
+        return true;
+      } catch (_) {}
+    }
+    // 3. iOS / iPadOS 17.4+ Safari/PWA Native Switch Taptic Feedback (on user gestures)
+    if (kind === 'tap') {
+      triggerAppleTaptic();
+    }
+    return false;
+  }
+
   function playTapFeedback() {
+    triggerDeviceVibration('tap');
     unlockAudio();
     if (!audioCtx) return;
     const now = audioCtx.currentTime;
@@ -956,16 +1000,17 @@
       void flash.offsetWidth;
       flash.classList.add(alert.isUrgent ? 'flash-urgent' : 'flash-active');
     }
-    if (navigator.vibrate) {
-      navigator.vibrate(alert.isUrgent ? [240, 100, 240, 100, 380] : [180, 90, 220]);
-    }
+    triggerDeviceVibration(alert.isUrgent ? 'urgent' : 'normal');
     playChime(Boolean(alert.isUrgent));
-    showSystemLockNotification(
-      `${alert.isUrgent ? '🚨 [긴급] ' : ''}더하는교회호출 · ${alert.emoji} ${alert.title}`,
-      `${alert.senderName || '목사님'} 호출${alert.note ? ' · ' + alert.note : (alert.subtitle ? ' · ' + alert.subtitle : '')}`,
-      alert.id,
-      Boolean(alert.isUrgent)
-    );
+    // Avoid racing/replacing official Apple APNs / FCM Web Push notification tag when subscribed
+    if (!nativePushSubscribed && !isNativeAndroidApp()) {
+      showSystemLockNotification(
+        `${alert.isUrgent ? '🚨 [긴급] ' : ''}더하는교회호출 · ${alert.emoji} ${alert.title}`,
+        `${alert.senderName || '목사님'} 호출${alert.note ? ' · ' + alert.note : (alert.subtitle ? ' · ' + alert.subtitle : '')}`,
+        alert.id,
+        Boolean(alert.isUrgent)
+      );
+    }
   }
 
   // ========================================================================
@@ -1967,13 +2012,14 @@
     $('staffWakeLockBtn').addEventListener('click', toggleWakeLock);
     $('staffTestSoundBtn').addEventListener('click', async () => {
       await enableAutomaticLockScreenAlerts(false);
+      triggerDeviceVibration('urgent');
       playChime(false);
       const flash = $('flashOverlay');
       flash.classList.remove('flash-active');
       void flash.offsetWidth;
       flash.classList.add('flash-active');
-      showSystemLockNotification('더하는교회호출 · 🔔 알림 테스트', '화면이 꺼져도 이렇게 잠금화면 배너와 소리가 울립니다.', 'test-alert', false);
-      showToast('🔔 알림음 + 잠금화면 배너 테스트 완료!');
+      showSystemLockNotification('더하는교회호출 · 🔔 알림·진동 테스트', '화면이 꺼져도 이렇게 잠금화면 배너와 진동·소리가 울립니다.', 'test-' + Date.now(), true);
+      showToast('🔔 알림음 + 진동 + 잠금배너 테스트 완료!');
     });
 
     // Settings: Room Code, Share Invites, ntfy Copy, Reset Buttons
