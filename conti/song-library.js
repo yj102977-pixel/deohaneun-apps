@@ -641,6 +641,209 @@
       ['A', 'Verse', 'C G/B::1마디 | Am7 C/G::2마디 | F C/E::3마디 | Dm7 G7sus4::4마디'],
       ['B', 'Chorus (이것이 행복이라오)', 'C E7::후렴 1 | Am7 C7/G::후렴 2 | F C/E::후렴 3 | Dm7 G7::후렴 4'],
       ['C', 'Bridge', 'F G/F::브릿지 1 | Em7 Am7::브릿지 2 | Dm7 G7::브릿지 3 | C::종지']
+    ]),
+
+    // ==================== 대폭 확충 찬송가 14곡 + 대표 한국 CCM 34곡 (총 110곡!) ====================
+    hymnChordSong(151, '만왕의 왕 내 주께서', 'Alas! And Did My Savior Bleed', 'D', 84, '4/4', [
+      ['A', '절', 'D G | D A7 | D Bm | Em7 A7'],
+      ['B', '후렴 (십자가 십자가)', 'D | G D | G D/A | A7 D']
+    ]),
+    hymnChordSong(212, '겸손히 주를 섬길 때', 'O Master, Let Me Walk with Thee', 'D', 82, '3/4', [
+      ['A', '전반', 'D A/C# | Bm D/A | G D/F# | Em7 A7'],
+      ['B', '후반', 'D G | F#m Bm | Em7 A7 | D']
+    ]),
+    hymnChordSong(273, '나 주를 멀리 떠났다', "I've Wandered Far Away from God", 'G', 76, '3/4', [
+      ['A', '절', 'G | C G | Em A7 | D7'],
+      ['B', '후렴 (주 예수여 이제 옵니다)', 'G C | G Em | Am7 D7 | G']
+    ]),
+    hymnChordSong(338, '내 주를 가까이 하게 함은', 'Nearer, My God, to Thee', 'F', 74, '4/4', [
+      ['A', '전반', 'F Bb | F C7 | F Bb | F/C C7 F'],
+      ['B', '후반', 'F Bb | Dm C7 | F Bb | F/C C7 F']
+    ]),
+    hymnChordSong(348, '마귀들과 싸울지라', 'Stand Up, Stand Up for Jesus', 'Bb', 108, '4/4', [
+      ['A', '절', 'Bb Eb | Bb F7 | Bb Eb | F7 Bb'],
+      ['B', '후렴 (영광 영광 할렐루야)', 'Bb Eb | Bb Gm | Cm7 F7 | Bb']
+    ]),
+    hymnChordSong(357, '주 믿는 사람 일어나', 'Faith Is the Victory', 'F', 106, '6/8', [
+      ['A', '절', 'F Bb | F C7 | F Dm | G7 C7'],
+      ['B', '후렴 (믿음이 이기네)', 'F | Bb F | Gm7 C7 | F']
+    ]),
+    hymnChordSong(420, '너 성결키 위해', 'Take Time to Be Holy', 'F', 80, '6/8', [
+      ['A', '전반', 'F | C7 F | Bb F | G7 C7'],
+      ['B', '후반', 'F | Bb F | C7 | F']
+    ]),
+    hymnChordSong(438, '내 영혼이 은총 입어', 'Since Christ My Soul from Sin Set Free', 'G', 92, '3/4', [
+      ['A', '절', 'G | C G | G Em | A7 D7'],
+      ['B', '후렴 (할렐루야 찬양하세)', 'G C | G Em | Am7 D7 | G']
+    ]),
+    hymnChordSong(455, '주님의 마음을 본받는 자', 'More Like the Master', 'F', 82, '4/4', [
+      ['A', '절', 'F Bb | F C7 | Dm Gm7 | C7'],
+      ['B', '후렴 (내 맘에 주님을 본받아)', 'F Bb | F Dm | Gm7 C7 | F']
+    ]),
+    hymnChordSong(488, '이 몸의 소망 무엔가', 'My Hope Is Built on Nothing Less', 'F', 90, '3/4', [
+      ['A', '절', 'F C7 | F Bb | F Dm | C7 F'],
+      ['B', '후렴 (주는 반석이시니)', 'F | Bb | F/C C7 | F']
+    ]),
+    hymnChordSong(502, '빛의 사자들이여', 'Heralds of Light', 'Bb', 112, '4/4', [
+      ['A', '절', 'Bb | Eb Bb | Gm Cm7 | F7'],
+      ['B', '후렴 (주님 부탁하신 말씀)', 'Bb Eb | Bb Gm | Cm7 F7 | Bb']
+    ]),
+    hymnChordSong(540, '주의 음성을 내가 들으니', 'I Am Thine, O Lord', 'G', 82, '4/4', [
+      ['A', '절', 'G C | G D7 | G Em | A7 D7'],
+      ['B', '후렴 (주여 나를 이끄소서)', 'G C | G Em | Am7 D7 | G']
+    ]),
+    hymnChordSong(563, '예수 사랑하심은', 'Jesus Loves Me', 'D', 96, '4/4', [
+      ['A', '절', 'D | G D | D Bm | Em7 A7'],
+      ['B', '후렴 (날 사랑하심)', 'D G | D A7 | D G | D/A A7 D']
+    ]),
+    hymnChordSong(585, '내 주는 강한 성이요', 'A Mighty Fortress Is Our God', 'C', 94, '4/4', [
+      ['A', '전반', 'C G/B | Am G | F C/E | Dm7 G7 C'],
+      ['B', '후반', 'C F | G Am | Dm7 G7 | C']
+    ]),
+
+    // --- 추가 대표 CCM 34곡 ---
+    ccmSong('ccm-god-grace-park', '하나님의 은혜', '신상우 / 조은아', 'D', 70, '4/4', 'A B A B', [
+      ['A', 'Verse (나를 지으신 이가 하나님)', 'D A/C# | Bm7 D/A | G D/F# | Em7 A7sus4'],
+      ['B', 'Chorus (나의 나 된 것은)', 'G A/G | F#m7 Bm7 | Em7 A7 | D']
+    ]),
+    ccmSong('ccm-lord-only-look', '주만 바라볼찌라', '경배와 찬양', 'G', 72, '4/4', 'A B A B', [
+      ['A', 'Verse (하나님의 사랑을 사모하는 자)', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7sus4'],
+      ['B', 'Chorus (주만 바라볼찌라)', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-expectation', '기대 (주 안에 우린 하나)', '소리엘 / 워십', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4'],
+      ['B', 'Chorus', 'G B7 | Em7 G/D | C D7 | G']
+    ]),
+    ccmSong('ccm-markers-wayoflife', '주가 보이신 생명의 길', '마커스워십', 'E', 76, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D# | C#m7 E/B | A E/G# | F#m7 B7sus4'],
+      ['B', 'Chorus', 'E G#m7 | C#m7 E/B | A B/A | G#m7 C#m7'],
+      ['C', 'Bridge', 'A B | G#m7 C#m7 | F#m7 B7 | E']
+    ]),
+    ccmSong('ccm-markers-healer', '예수 나의 치료자', '마커스워십', 'G', 72, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4'],
+      ['B', 'Chorus', 'G C | D Em7 | C G/B | Am7 D7'],
+      ['C', 'Bridge', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-markers-safe', '내 영혼은 안전합니다', '어노인팅 / 마커스', 'G', 70, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G C/G | D/F# G | Em7 Bm7 | C D7sus4'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-markers-saintsong', '성도의 노래', '마커스워십', 'D', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'D A/C# | Bm7 G | D/F# G | Em7 A7sus4'],
+      ['B', 'Chorus', 'G A/G | F#m7 Bm7 | Em7 A7 | D D7'],
+      ['C', 'Bridge', 'G A | Bm7 A/C# | G A | D']
+    ]),
+    ccmSong('ccm-markers-breathe', '주 사랑이 나를 숨쉬게 해', '마커스워십', 'E', 116, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E A | B E | C#m7 A | B'],
+      ['B', 'Chorus', 'E B/D# | C#m7 A | E B | E'],
+      ['C', 'Bridge', 'A B | C#m7 B/D# | A B | E']
+    ]),
+    ccmSong('ccm-markers-plan', '날 향한 계획', '마커스워십', 'A', 74, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'A E/G# | F#m7 A/E | D A/C# | Bm7 E7sus4'],
+      ['B', 'Chorus', 'D E/D | C#m7 F#m7 | Bm7 E7 | A A7'],
+      ['C', 'Bridge', 'D E | C#m7 F#m7 | Bm7 E7sus4 | A']
+    ]),
+    ccmSong('ccm-markers-kingdom', '주의 나라가 임할 때', '마커스워십', 'G', 120, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'G C | Em7 D | G C | Em7 D'],
+      ['B', 'Chorus', 'G D/F# | Em7 C | G D | C'],
+      ['C', 'Bridge', 'C D | Em7 D/F# | G C | D']
+    ]),
+    ccmSong('ccm-markers-shine', '주의 사랑 비추소서', '마커스워십', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7sus4'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-anointing-reason', '그가 오신 이유', '마커스 / 어노인팅', 'E', 70, '4/4', 'A B A B C B', [
+      ['A', 'Verse', 'E B/D# | C#m7 E/B | A E/G# | F#m7 B7sus4'],
+      ['B', 'Chorus', 'A B/A | G#m7 C#m7 | F#m7 B7 | E E7'],
+      ['C', 'Bridge', 'A B | C#m7 B/D# | F#m7 B7 | E']
+    ]),
+    ccmSong('ccm-jacob-blessing', '야곱의 축복', '소리엘', 'G', 78, '4/4', 'A B A B', [
+      ['A', 'Verse (너는 담장 너머로 뻗은 나무)', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7'],
+      ['B', 'Chorus (하나님의 꿈이)', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-born-to-be-loved', '당신은 사랑받기 위해 태어난 사람', '이민섭', 'D', 82, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D A/C# | Bm7 F#m7 | G D/F# | Em7 A7'],
+      ['B', 'Chorus', 'D A/C# | Bm7 D/A | G A7 | D']
+    ]),
+    ccmSong('ccm-in-your-heart', '이 시간 너의 맘속에', '축복송 CCM', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 G/D | C G/B | Am7 D7'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-every-move', '내 모든 삶의 행동 (Every Move I Make)', '워십 CCM', 'G', 124, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G C | D C | G C | D C'],
+      ['B', 'Chorus (나나나)', 'G C | D C | G C | D G']
+    ]),
+    ccmSong('ccm-holyspirit-fire', '성령의 불타는 교회', '워십 CCM', 'A', 126, '4/4', 'A B A B', [
+      ['A', 'Verse', 'A D | E A | F#m7 D | E'],
+      ['B', 'Chorus', 'A D | E F#m7 | D E | A']
+    ]),
+    ccmSong('ccm-almighty-holy', '거룩하신 전능의 주', '어노인팅 / 워십', 'G', 118, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 C | G D | C D'],
+      ['B', 'Chorus', 'G C | D Em7 | C D | G']
+    ]),
+    ccmSong('ccm-like-you', '주님과 같이 (There Is None Like You)', '호산나 인테그리티', 'G', 68, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | C/E G/D | C G/B | Am7 D7'],
+      ['B', 'Chorus', 'G D/F# | C/E G/D | C D7 | G']
+    ]),
+    ccmSong('ccm-i-worship', '예배합니다 (완전하신 나의 주)', '어노인팅', 'G', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 G/D | C G/B | Am7 D7sus4'],
+      ['B', 'Chorus (예배합니다)', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-still', '주 품에 품으소서 (Still)', '힐송 / 어노인팅', 'C', 68, '4/4', 'A B A B', [
+      ['A', 'Verse', 'C G/B | Am7 F | Dm7 G | C'],
+      ['B', 'Chorus (거친 파도 날 향해 와도)', 'F G | C C/E | F G | Am7']
+    ]),
+    ccmSong('ccm-my-king', '왕이신 나의 하나님', '시편 145 / 워십', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7'],
+      ['B', 'Chorus (높이 계신 주님께)', 'G C | D Em7 | C D7 | G']
+    ]),
+    ccmSong('ccm-nothing-compare', '나 무엇과도 주님을', '워십 CCM', 'D', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D A/C# | Bm7 F#m7 | G D/F# | Em7 A7'],
+      ['B', 'Chorus (주 사랑해요)', 'G A/G | F#m7 Bm7 | Em7 A7 | D']
+    ]),
+    ccmSong('ccm-great-is-thy-faithfulness', '오 신실하신 주', '새찬송가 393 / 워십', 'D', 74, '3/4', 'A B A B', [
+      ['A', 'Verse', 'D G | A7 D | G D/F# | E7 A7'],
+      ['B', 'Chorus (오 신실하신 주)', 'A7 D | B7 Em | A7 D | G A7 D']
+    ]),
+    ccmSong('ccm-almighty-god', '전능하신 나의 주 하나님은', '어노인팅 / 경배와찬양', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7'],
+      ['B', 'Chorus (나의 주 하나님)', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-my-strength', '나의 힘이 되신 여호와여', '시편 18 / 워십', 'G', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-come-to-you', '주께 가오니 (Power of Your Love)', '힐송 / 워십', 'G', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | Em7 C | D7'],
+      ['B', 'Chorus (주 날개 아래)', 'C D | G D/F# Em7 | C D | G']
+    ]),
+    ccmSong('ccm-my-rock', '나의 반석이신 하나님', '어노인팅 / 워십', 'G', 118, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G C | D G | Em7 C | D'],
+      ['B', 'Chorus', 'G C | D Em7 | C D7 | G']
+    ]),
+    ccmSong('ccm-barren-land', '이 땅의 황무함을 보소서 (부흥)', '고형원 / 예수전도단', 'D', 72, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D A/C# | Bm7 F#m7 | G D/F# | Em7 A7'],
+      ['B', 'Chorus (부흥이 있으리라)', 'G A/G | F#m7 Bm7 | Em7 A7 | D']
+    ]),
+    ccmSong('ccm-thy-lovingkindness', '주의 인자가 생명보다 나으므로', '경배와 찬양', 'D', 86, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D | Em7 | A7 | D'],
+      ['B', 'Chorus', 'D7 | G | D A7 | D']
+    ]),
+    ccmSong('ccm-cant-live-without', '주 없이 살 수 없네', '새찬송가 292 / 어노인팅', 'D', 76, '4/4', 'A B A B', [
+      ['A', 'Verse', 'D G | D A7 | Bm7 G | Em7 A7'],
+      ['B', 'Chorus', 'D G | F#m7 Bm7 | Em7 A7 | D']
+    ]),
+    ccmSong('ccm-i-love-you-jesus', '사랑합니다 나의 예수님', '경배와 찬양', 'G', 74, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 Bm7 | C G/B | Am7 D7'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
+    ]),
+    ccmSong('ccm-weak-made-strong', '약할 때 강함 되시네 (You Are My All in All)', '워십 CCM', 'F', 80, '4/4', 'A B A B', [
+      ['A', 'Verse', 'F C/E | Dm7 F/C | Bb C | F'],
+      ['B', 'Chorus (예수 어린 양)', 'F C/E | Dm7 F/C | Bb C | F']
+    ]),
+    ccmSong('ccm-great-glory', '주님 큰 영광 받으소서', '어노인팅 / 워십', 'G', 78, '4/4', 'A B A B', [
+      ['A', 'Verse', 'G D/F# | Em7 G/D | C G/B | Am7 D7'],
+      ['B', 'Chorus', 'C D/C | Bm7 Em7 | Am7 D7 | G']
     ])
   ];
 

@@ -11,7 +11,7 @@
   const WORKER_HTTP = 'https://churchcall-push.yj102977.workers.dev';
   const WORKER_WS   = 'wss://churchcall-push.yj102977.workers.dev';
   const STORAGE_KEY = 'deohaneun_conti_state_v1';
-  const DEFAULT_ROOM_CODE = '더하는콘티-7070';
+  const DEFAULT_ROOM_CODE = '더하는콘티-7700';
 
   const M = window.LuminaMusicEngine;
   const LIB = window.LuminaSongLibrary;
@@ -29,6 +29,7 @@
     searchQuery: '',
     searchCategory: 'all',
     onlineResults: [],
+    churchSongbook: [],
     focusedSongIdx: -1,
     zoomedSheet: false,
 
@@ -209,7 +210,10 @@
         const saved = JSON.parse(raw);
         if (saved.deviceId) state.deviceId = saved.deviceId;
         if (saved.role === 'leader' || saved.role === 'member') state.role = saved.role;
-        if (saved.roomCode) state.roomCode = saved.roomCode;
+        if (saved.roomCode) {
+          // Migrate old default 7070 cleanly to dedicated Conti room 7700
+          state.roomCode = saved.roomCode === '더하는콘티-7070' ? DEFAULT_ROOM_CODE : saved.roomCode;
+        }
         if (saved.userName) state.userName = saved.userName;
         if (saved.conti && Array.isArray(saved.conti.songs)) {
           state.conti = {
@@ -366,9 +370,41 @@
     }
 
     fetchRoomStateHttp();
+    fetchChurchSongbook();
     state.pollTimer = setInterval(() => {
       if (!state.wsConnected) fetchRoomStateHttp();
     }, 3000);
+  }
+
+  async function fetchChurchSongbook() {
+    const roomKey = deriveRoomKey(state.roomCode);
+    try {
+      const res = await fetch(`${WORKER_HTTP}/conti/songbook?roomKey=${encodeURIComponent(roomKey)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.songbook)) {
+        state.churchSongbook = data.songbook;
+        renderBuilderMeta();
+        renderSearchResults();
+      }
+    } catch (_) {}
+  }
+
+  async function saveSongToChurchSongbook(songObj) {
+    const roomKey = deriveRoomKey(state.roomCode);
+    try {
+      const res = await fetch(`${WORKER_HTTP}/conti/songbook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomKey, song: songObj })
+      });
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.songbook)) {
+        state.churchSongbook = data.songbook;
+        renderBuilderMeta();
+        renderSearchResults();
+      }
+    } catch (_) {}
   }
 
   function scheduleReconnect() {
@@ -718,9 +754,11 @@
 
     const hymns = LIB.BUILTIN_SONGS.filter((s) => s.category === '찬송가').length;
     const ccms = LIB.BUILTIN_SONGS.filter((s) => s.category === 'CCM').length;
-    if ($('countAll')) $('countAll').textContent = String(LIB.BUILTIN_SONGS.length);
+    const churchCnt = (state.churchSongbook || []).length;
+    if ($('countAll')) $('countAll').textContent = String(LIB.BUILTIN_SONGS.length + churchCnt);
     if ($('countHymn')) $('countHymn').textContent = String(hymns);
     if ($('countCcm')) $('countCcm').textContent = String(ccms);
+    if ($('countChurch')) $('countChurch').textContent = String(churchCnt);
   }
 
   function renderExternalSearchBar() {
@@ -747,8 +785,22 @@
     const host = $('searchResultsList');
     if (!host) return;
 
-    const localMatches = LIB.searchLocal(state.searchQuery, state.searchCategory);
-    const combined = [...localMatches];
+    const q = String(state.searchQuery || '').trim().toLowerCase();
+    const qNoSpace = q.replace(/\s+/g, '');
+    const churchMatches = (state.churchSongbook || []).filter((s) => {
+      if (state.searchCategory !== 'all' && state.searchCategory !== 'church') return false;
+      if (!q) return true;
+      const hay = `${s.title} ${s.artist} ${s.originalKey}`.toLowerCase();
+      return hay.includes(q) || hay.replace(/\s+/g, '').includes(qNoSpace);
+    });
+
+    const localMatches = state.searchCategory === 'church'
+      ? []
+      : LIB.searchLocal(state.searchQuery, state.searchCategory);
+    const combined = [...churchMatches];
+    localMatches.forEach((m) => {
+      if (!combined.some((c) => c.title.toLowerCase() === m.title.toLowerCase())) combined.push(m);
+    });
     if (state.onlineResults.length) {
       state.onlineResults.forEach((o) => {
         if (!combined.some((c) => c.title.toLowerCase() === o.title.toLowerCase())) {
@@ -1153,7 +1205,8 @@
   }
 
   function addSongFromLibraryById(id, forcedKey) {
-    let found = LIB.BUILTIN_SONGS.find((s) => s.id === id);
+    let found = (state.churchSongbook || []).find((s) => s.id === id)
+      || LIB.BUILTIN_SONGS.find((s) => s.id === id);
     if (!found) {
       const online = state.onlineResults.find((s) => s.id === id);
       if (online) {
@@ -1354,7 +1407,7 @@
       state.conti.songs.push({
         uid: makeUid('song'),
         id: makeUid('custom'),
-        category: '직접 등록',
+        category: '우리교회 저장곡',
         title,
         artist,
         originalKey: origKey,
@@ -1369,19 +1422,26 @@
       });
     }
 
+    // Auto-save into shared Church Songbook on Cloudflare so next time it appears automatically in search!
+    const savedObj = state.editingSongIndex >= 0
+      ? state.conti.songs[state.editingSongIndex]
+      : state.conti.songs[state.conti.songs.length - 1];
+    if (savedObj) saveSongToChurchSongbook(savedObj);
+
     $('songEditorModal').classList.add('hidden');
     saveLocalStorage();
     recalcPendingChanges();
     renderSetlist();
     renderFinalView();
-    showToast(`✅ [${title}] 저장됨 (팀원 반영은 우측 상단 전체 발송)`);
+    showToast(`✅ [${title}] 저장 & 우리교회 악보함 자동 등록 완료!`);
   }
 
   // ========================================================================
   // Modal: Quick Sheet Preview
   // ========================================================================
   function openPreviewModal(libId) {
-    let found = LIB.BUILTIN_SONGS.find((s) => s.id === libId);
+    let found = (state.churchSongbook || []).find((s) => s.id === libId)
+      || LIB.BUILTIN_SONGS.find((s) => s.id === libId);
     if (!found) {
       const online = state.onlineResults.find((s) => s.id === libId);
       if (online) found = LIB.createTemplateSongFromOnline(online.title, online.artist, online.originalKey || 'G', online.bpm || 76);

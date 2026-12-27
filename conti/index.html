@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -47,8 +47,8 @@
       </div>
 
       <div class="role-room-box">
-        <label for="overlayRoomInput">찬양팀 방 코드 (같은 코드를 쓰면 자동 연결)</label>
-        <input id="overlayRoomInput" type="text" value="더하는콘티-7070" placeholder="예: 더하는콘티-7070" />
+        <label for="overlayRoomInput">찬양팀 방 코드 (호출기 7070과 분리된 콘티 전용 코드)</label>
+        <input id="overlayRoomInput" type="text" value="더하는콘티-7700" placeholder="예: 더하는콘티-7700" />
       </div>
 
       <div class="role-footer-links">
@@ -125,9 +125,10 @@
         </div>
 
         <div class="filter-chips" role="tablist">
-          <button class="chip active" data-cat="all" type="button">기본 내장 전체 (<span id="countAll">0</span>곡)</button>
+          <button class="chip active" data-cat="all" type="button">자동 내장 전체 (<span id="countAll">0</span>곡)</button>
           <button class="chip" data-cat="hymn" type="button">📖 새찬송가 (<span id="countHymn">0</span>)</button>
           <button class="chip" data-cat="ccm" type="button">🎸 대표 CCM (<span id="countCcm">0</span>)</button>
+          <button class="chip" data-cat="church" type="button">🏛️ 우리교회 저장곡 (<span id="countChurch">0</span>)</button>
         </div>
 
         <!-- External Sheet Search Helper Bar (shown when searching any song) -->
@@ -211,7 +212,7 @@
         <div class="setting-block">
           <label class="setting-label" for="settingsRoomInput">찬양팀 동기화 방 코드</label>
           <div class="room-save-row">
-            <input id="settingsRoomInput" type="text" placeholder="예: 더하는콘티-7070" />
+            <input id="settingsRoomInput" type="text" placeholder="예: 더하는콘티-7700" />
             <button id="saveRoomBtn" class="btn-primary-sm" type="button">방 연결</button>
           </div>
           <p class="setting-help">인도자와 찬양팀원(건반·기타·베이스·드럼·싱어) 모두 같은 방 코드를 쓰면 실시간으로 연결됩니다.</p>
@@ -377,9 +378,9 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="music-engine.js?v=2"></script>
-  <script src="song-library.js?v=2"></script>
-  <script src="markup-layer.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="music-engine.js?v=3"></script>
+  <script src="song-library.js?v=3"></script>
+  <script src="markup-layer.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
