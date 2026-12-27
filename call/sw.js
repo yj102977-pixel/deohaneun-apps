@@ -1,5 +1,5 @@
-const CACHE_NAME = 'deohaneun-call-v6';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'deohaneun-call-v7';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).catch(() => {}));
@@ -60,8 +60,8 @@ self.addEventListener('push', (event) => {
       } catch (_) {}
       await self.registration.showNotification(data.title, {
         body: data.body,
-        icon: './icon.svg',
-        badge: './icon.svg',
+        icon: './icon-192.png',
+        badge: './icon-192.png',
         tag: data.tag || 'churchcall-alert',
         renotify: true,
         requireInteraction: true,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'luminacut-mobile-v7';
+const CACHE_NAME = 'luminacut-mobile-v8';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,7 +9,10 @@ const APP_SHELL = [
   './ondevice-engine.js',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

@@ -518,8 +518,8 @@
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     const opts = {
       body,
-      icon: './icon.svg',
-      badge: './icon.svg',
+      icon: './icon-192.png',
+      badge: './icon-192.png',
       tag: tag || 'churchcall',
       renotify: true,
       requireInteraction: true,

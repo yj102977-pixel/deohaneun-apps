@@ -1,4 +1,4 @@
-const CACHE_NAME = 'luminacut-studio-v5';
+const CACHE_NAME = 'luminacut-studio-v6';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -10,7 +10,10 @@ const APP_ASSETS = [
   './pro-mp4-encoder.js',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
