@@ -36,7 +36,10 @@
     '.emoji-opt',
     '.emo-btn',
     '.c-swatch',
-    '.c-dot'
+    '.c-dot',
+    '.dsp-card',
+    '.seg-btn',
+    '.dm-btn'
   ].join(',');
 
   const exitTimers = new WeakMap();

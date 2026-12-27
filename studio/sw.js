@@ -1,7 +1,8 @@
-const CACHE_NAME = 'luminacut-studio-v6';
+const CACHE_NAME = 'luminacut-studio-v7';
 const APP_ASSETS = [
   './',
   './index.html',
+  '../church-gate.js?v=1',
   './styles.css',
   './timeline-editor.css',
   './timeline-editor.js',
@@ -50,10 +51,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app shell so updates roll out cleanly
+  // Network-first with no-cache for app shell so updates roll out cleanly
   if (url.startsWith(self.location.origin)) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();

@@ -1,7 +1,8 @@
-const CACHE = 'deohaneun-conti-v3';
+const CACHE = 'deohaneun-conti-v4';
 const ASSETS = [
   './',
   './index.html',
+  '../church-gate.js?v=1',
   './styles.css?v=3',
   './music-engine.js?v=3',
   './song-library.js?v=3',

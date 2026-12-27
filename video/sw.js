@@ -1,7 +1,8 @@
-const CACHE_NAME = 'luminacut-mobile-v8';
+const CACHE_NAME = 'luminacut-mobile-v9';
 const APP_SHELL = [
   './',
   './index.html',
+  '../church-gate.js?v=1',
   './styles.css',
   './timeline-editor.css',
   './timeline-editor.js',
@@ -53,7 +54,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();

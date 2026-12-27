@@ -42,6 +42,10 @@
     unlocked: false,
     pinMode: 'verify', // 'setup' | 'verify' | 'change'
     handlePos: loadSavedHandlePos(), // { xRatio: 0..1, yRatio: 0..1 } anywhere on screen!
+    overlayStyle: safeGet('churchcall_pad_ov_style') || 'sidebar', // 'panel' | 'sidebar' | 'wheel'
+    overlayScale: Math.max(0.65, Math.min(1.35, parseFloat(safeGet('churchcall_pad_ov_scale') || '0.95') || 0.95)),
+    handleScale: Math.max(0.70, Math.min(1.30, parseFloat(safeGet('churchcall_pad_fh_scale') || '1.0') || 1.0)),
+    gearAngleDeg: 0,
     drawerOpen: false,
     editMode: false,
     autoCollapse: safeGet('churchcall_pad_autoclose') !== 'off',
@@ -342,10 +346,10 @@
         showPinGate('verify');
         return;
       }
-      showPinGate('setup');
+      // Universal 1004 gate already unlocked entry; no redundant mandatory setup unless Pastor chooses extra lock in Settings!
+      enterUnlockedPad();
     } catch (_) {
-      if (localVer > 0) enterUnlockedPad();
-      else showPinGate('verify');
+      enterUnlockedPad();
     }
   }
 
@@ -668,12 +672,14 @@
     renderActiveCallsInto($('soActiveBanner'));
     renderButtonsInto($('odButtonsGrid'));
     renderButtonsInto($('soButtonsGrid'));
+    renderGearWheel();
 
-    // Update Floating Handle live status pill
+    // Update Floating Handle & Center Gear Hub live status
     const pill = $('fhStatusPill');
+    const gearLbl = $('gearCenterLabel');
+    const waiting = state.alerts.filter((a) => a.status === 'waiting');
+    const acked = state.alerts.filter((a) => a.status === 'acknowledged');
     if (pill) {
-      const waiting = state.alerts.filter((a) => a.status === 'waiting');
-      const acked = state.alerts.filter((a) => a.status === 'acknowledged');
       if (acked.length > 0) {
         pill.textContent = `✋ ${acked[0].responderName || '확인됨'}`;
         pill.classList.remove('hidden');
@@ -684,18 +690,263 @@
         pill.classList.add('hidden');
       }
     }
+    if (gearLbl) {
+      if (acked.length > 0) gearLbl.textContent = `✋ ${acked[0].responderName || '확인됨'}`;
+      else if (waiting.length > 0) gearLbl.textContent = `⏳ 대기 ${waiting.length}`;
+      else gearLbl.textContent = '닫기 ✕';
+    }
   }
 
+  // ========================================================================
+  // Overlay Style (Panel / Slim 1-Line Sidebar / Rotatable Radial Gear) & Live Sizing
+  // ========================================================================
+  function applyOverlayStyleAndScale() {
+    document.documentElement.style.setProperty('--ov-scale', String(state.overlayScale));
+    document.documentElement.style.setProperty('--fh-scale', String(state.handleScale));
+
+    const dr = $('overlayDrawer');
+    if (dr) {
+      dr.classList.toggle('mode-panel', state.overlayStyle === 'panel');
+      dr.classList.toggle('mode-sidebar', state.overlayStyle === 'sidebar');
+    }
+
+    document.querySelectorAll('[data-ov-style]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.ovStyle === state.overlayStyle);
+    });
+    document.querySelectorAll('[data-pick-preview-style]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.pickPreviewStyle === state.overlayStyle);
+    });
+
+    const ovPct = Math.round(state.overlayScale * 100);
+    const fhPct = Math.round(state.handleScale * 100);
+    if ($('ovScaleRange')) $('ovScaleRange').value = String(ovPct);
+    if ($('ovScaleValue')) $('ovScaleValue').textContent = `${ovPct}%`;
+    if ($('fhScaleRange')) $('fhScaleRange').value = String(fhPct);
+    if ($('fhScaleValue')) $('fhScaleValue').textContent = `${fhPct}%`;
+
+    applyDockPosition();
+    if (state.overlayStyle === 'wheel') {
+      if (state.drawerOpen) positionGearNearHandle();
+      renderGearWheel();
+    }
+  }
+
+  function setOverlayStyle(nextStyle, reopenIfOpen = true) {
+    if (!['panel', 'sidebar', 'wheel'].includes(nextStyle)) return;
+    const wasOpen = state.drawerOpen;
+    if (wasOpen && reopenIfOpen) {
+      // Cleanly hide previous overlay before opening new style
+      $('overlayDrawer')?.classList.add('hidden');
+      $('radialGearOverlay')?.classList.add('hidden');
+    }
+    state.overlayStyle = nextStyle;
+    safeSet('churchcall_pad_ov_style', nextStyle);
+    applyOverlayStyleAndScale();
+
+    if (wasOpen && reopenIfOpen) {
+      state.drawerOpen = false;
+      setDrawerOpen(true);
+    }
+    const labels = { panel: '▦ 패널형', sidebar: '▌ 사이드바 한줄형', wheel: '⚙️ 원형 톱니바퀴형' };
+    showToast(`오버레이 스타일: ${labels[nextStyle]}`, 1800);
+  }
+
+  function adjustOverlayScale(delta) {
+    const next = Math.max(0.65, Math.min(1.35, +(state.overlayScale + delta).toFixed(2)));
+    state.overlayScale = next;
+    safeSet('churchcall_pad_ov_scale', String(next));
+    applyOverlayStyleAndScale();
+    showToast(`오버레이 크기 ${Math.round(next * 100)}%`, 1300);
+  }
+
+  // ---- Build 16-tooth SVG gear ring once ----
+  function initGearCogSvg() {
+    const g = $('gearTeethGroup');
+    if (!g || g.childElementCount > 0) return;
+    const teeth = 16;
+    const cx = 170, cy = 170;
+    const parts = [];
+    for (let i = 0; i < teeth; i++) {
+      const deg = i * (360 / teeth);
+      parts.push(`<rect x="${cx - 9}" y="12" width="18" height="22" rx="5" fill="rgba(52, 211, 153, 0.52)" stroke="rgba(167, 243, 208, 0.72)" stroke-width="1.4" transform="rotate(${deg} ${cx} ${cy})" />`);
+    }
+    g.innerHTML = parts.join('');
+  }
+
+  function getGearStageDiameter() {
+    const vw = window.innerWidth || 1024;
+    return Math.min(336 * state.overlayScale, vw * 0.92);
+  }
+
+  function positionGearNearHandle() {
+    const gear = $('radialGearOverlay');
+    const hw = $('floatingHandleWrap');
+    if (!gear || !hw) return;
+
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const wheelD = getGearStageDiameter();
+    const halfW = wheelD / 2 + 12;
+    const halfH = wheelD / 2 + 38;
+
+    const hr = hw.getBoundingClientRect();
+    let cx = hr.left + hr.width / 2;
+    let cy = hr.top + hr.height / 2;
+    if (cx <= 0 || cy <= 0) { cx = vw * 0.75; cy = vh * 0.5; }
+
+    cx = (vw <= halfW * 2) ? vw / 2 : Math.max(halfW, Math.min(vw - halfW, cx));
+    cy = (vh - 58 <= halfH * 2) ? vh / 2 : Math.max(halfH + 46, Math.min(vh - halfH - 12, cy));
+
+    gear.style.left = `${Math.round(cx)}px`;
+    gear.style.top = `${Math.round(cy)}px`;
+  }
+
+  function renderGearWheel() {
+    const host = $('gearSpokesHost');
+    const ring = $('gearSvgRing');
+    if (!host) return;
+    initGearCogSvg();
+
+    const list = state.buttons.slice(0, 12);
+    const n = Math.max(1, list.length);
+    const radius = getGearStageDiameter() * 0.34;
+
+    if (ring) {
+      ring.style.transform = `rotate(${state.gearAngleDeg.toFixed(1)}deg)`;
+    }
+
+    host.innerHTML = list.map((b, i) => {
+      const deg = (i * 360) / n - 90 + state.gearAngleDeg;
+      const rad = (deg * Math.PI) / 180;
+      const x = Math.cos(rad) * radius;
+      const y = Math.sin(rad) * radius;
+      const shortLbl = (b.label || '').length > 6 ? b.label.slice(0, 6) : b.label;
+      return `
+        <button type="button" class="gear-spoke-btn c-${escapeHtml(b.color || 'mint')}"
+          data-btn-id="${escapeHtml(b.id)}"
+          style="transform: translate(${x.toFixed(1)}px, ${y.toFixed(1)}px);"
+          title="${escapeHtml(b.label)}">
+          <span class="gs-emo">${escapeHtml(b.emoji || '🔔')}</span>
+          <span class="gs-lbl">${escapeHtml(shortLbl)}</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  function updateGearRotationVisuals() {
+    const ring = $('gearSvgRing');
+    const host = $('gearSpokesHost');
+    if (ring) ring.style.transform = `rotate(${state.gearAngleDeg.toFixed(1)}deg)`;
+    if (!host) return;
+    const btns = host.querySelectorAll('.gear-spoke-btn');
+    const n = Math.max(1, btns.length);
+    const radius = getGearStageDiameter() * 0.34;
+    btns.forEach((btn, i) => {
+      const deg = (i * 360) / n - 90 + state.gearAngleDeg;
+      const rad = (deg * Math.PI) / 180;
+      const x = Math.cos(rad) * radius;
+      const y = Math.sin(rad) * radius;
+      btn.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    });
+  }
+
+  function setupGearWheelSpin() {
+    const stage = $('gearStage');
+    if (!stage) return;
+    let spinning = false;
+    let moved = false;
+    let prevAngle = 0;
+
+    const getPtrAngle = (e) => {
+      const r = stage.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      return Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#gearCenterCloseBtn')) return;
+      spinning = true;
+      moved = false;
+      prevAngle = getPtrAngle(e);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!spinning) return;
+      const curr = getPtrAngle(e);
+      let delta = curr - prevAngle;
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      if (Math.abs(delta) > 1.2) moved = true;
+      if (!moved) return;
+      prevAngle = curr;
+      state.gearAngleDeg += delta;
+      updateGearRotationVisuals();
+    });
+
+    const stopSpin = () => {
+      if (!spinning) return;
+      spinning = false;
+      if (moved) {
+        stage.dataset.justSpun = '1';
+        setTimeout(() => { stage.dataset.justSpun = ''; }, 140);
+      }
+    };
+    window.addEventListener('pointerup', stopSpin);
+    window.addEventListener('pointercancel', stopSpin);
+
+    stage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.gearAngleDeg += (e.deltaY > 0 ? 18 : -18);
+      updateGearRotationVisuals();
+    }, { passive: false });
+  }
+
+  let gearExitTimer = null;
   function setDrawerOpen(open) {
     state.drawerOpen = Boolean(open);
     const dr = $('overlayDrawer');
+    const gear = $('radialGearOverlay');
     const sc = $('overlayScrim');
-    if (window.Moti) {
-      if (state.drawerOpen) window.Moti.openOverlay(dr, sc);
-      else window.Moti.closeOverlay(dr, sc);
+
+    if (state.overlayStyle === 'wheel') {
+      dr?.classList.add('hidden');
+      if (state.drawerOpen) {
+        clearTimeout(gearExitTimer);
+        positionGearNearHandle();
+        renderGearWheel();
+        if (sc) {
+          sc.classList.remove('hidden', 'moti-scrim-out');
+          void sc.offsetWidth;
+          sc.classList.add('moti-scrim-in');
+        }
+        gear.classList.remove('hidden', 'moti-gear-out', 'moti-gear-in');
+        void gear.offsetWidth;
+        gear.classList.add('moti-gear-in');
+      } else if (gear && !gear.classList.contains('hidden')) {
+        gear.classList.remove('moti-gear-in');
+        void gear.offsetWidth;
+        gear.classList.add('moti-gear-out');
+        if (sc && !sc.classList.contains('hidden')) {
+          sc.classList.remove('moti-scrim-in');
+          sc.classList.add('moti-scrim-out');
+        }
+        gearExitTimer = setTimeout(() => {
+          gear.classList.add('hidden');
+          gear.classList.remove('moti-gear-out');
+          if (sc) { sc.classList.add('hidden'); sc.classList.remove('moti-scrim-out'); }
+        }, 200);
+      }
     } else {
-      dr?.classList.toggle('hidden', !state.drawerOpen);
-      sc?.classList.toggle('hidden', !state.drawerOpen);
+      gear?.classList.add('hidden');
+      applyOverlayStyleAndScale();
+      if (window.Moti) {
+        if (state.drawerOpen) window.Moti.openOverlay(dr, sc);
+        else window.Moti.closeOverlay(dr, sc);
+      } else {
+        dr?.classList.toggle('hidden', !state.drawerOpen);
+        sc?.classList.toggle('hidden', !state.drawerOpen);
+      }
     }
     $('floatingCallHandle')?.setAttribute('aria-expanded', String(state.drawerOpen));
   }
@@ -1047,6 +1298,66 @@
       } catch (_) {}
     });
 
+    // Style switcher buttons (Topbar, Drawer, Gear Dock, Settings, Welcome Desk)
+    document.addEventListener('click', (e) => {
+      const sBtn = e.target.closest('button[data-ov-style]');
+      if (sBtn) {
+        setOverlayStyle(sBtn.dataset.ovStyle, true);
+        return;
+      }
+      const pBtn = e.target.closest('button[data-pick-preview-style]');
+      if (pBtn) {
+        setOverlayStyle(pBtn.dataset.pickPreviewStyle, false);
+        setDrawerOpen(true);
+        return;
+      }
+      const scBtn = e.target.closest('button[data-ov-scale]');
+      if (scBtn) {
+        state.overlayScale = parseFloat(scBtn.dataset.ovScale) || 0.95;
+        safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
+        applyOverlayStyleAndScale();
+        showToast(`오버레이 크기 ${Math.round(state.overlayScale * 100)}%`, 1300);
+      }
+    });
+
+    $('odSizeDownBtn')?.addEventListener('click', () => adjustOverlayScale(-0.1));
+    $('odSizeUpBtn')?.addEventListener('click', () => adjustOverlayScale(0.1));
+    $('gearSizeDownBtn')?.addEventListener('click', () => adjustOverlayScale(-0.1));
+    $('gearSizeUpBtn')?.addEventListener('click', () => adjustOverlayScale(0.1));
+    $('gearSpinLeftBtn')?.addEventListener('click', () => { state.gearAngleDeg -= 36; updateGearRotationVisuals(); });
+    $('gearSpinRightBtn')?.addEventListener('click', () => { state.gearAngleDeg += 36; updateGearRotationVisuals(); });
+    $('gearCenterCloseBtn')?.addEventListener('click', () => setDrawerOpen(false));
+
+    const promptQuickCallMsg = () => {
+      const txt = window.prompt('직원에게 보낼 직접 호출 메시지를 입력하세요 (예: 본당 23도로 낮춰주세요):');
+      if (txt && txt.trim()) {
+        sendCall({ label: txt.trim(), subtitle: '목사님 패드 직접 입력', emoji: '💬', color: 'mint', isUrgent: false }, txt.trim());
+      }
+    };
+    $('odSidebarQuickMsgBtn')?.addEventListener('click', promptQuickCallMsg);
+    $('gearQuickMsgBtn')?.addEventListener('click', promptQuickCallMsg);
+
+    $('gearSpokesHost')?.addEventListener('click', (e) => {
+      if ($('gearStage')?.dataset.justSpun === '1') return;
+      const tile = e.target.closest('button[data-btn-id]');
+      if (!tile) return;
+      const found = state.buttons.find((b) => b.id === tile.dataset.btnId);
+      if (found) sendCall(found);
+    });
+
+    $('ovScaleRange')?.addEventListener('input', (e) => {
+      const val = Math.max(65, Math.min(135, parseInt(e.target.value || '95', 10)));
+      state.overlayScale = val / 100;
+      safeSet('churchcall_pad_ov_scale', String(state.overlayScale));
+      applyOverlayStyleAndScale();
+    });
+    $('fhScaleRange')?.addEventListener('input', (e) => {
+      const val = Math.max(70, Math.min(130, parseInt(e.target.value || '100', 10)));
+      state.handleScale = val / 100;
+      safeSet('churchcall_pad_fh_scale', String(state.handleScale));
+      applyOverlayStyleAndScale();
+    });
+
     // Dock position reset & drawer controls
     $('dockPosResetBtn')?.addEventListener('click', () => {
       state.handlePos = { xRatio: 0.98, yRatio: 0.50 };
@@ -1158,15 +1469,26 @@
     $('setPosBottomRightBtn')?.addEventListener('click', () => {
       state.handlePos = { xRatio: 0.96, yRatio: 0.94 }; saveHandlePos(); applyDockPosition(); closeSettings();
     });
-    $('openChangePinBtn')?.addEventListener('click', () => {
+    $('openChangePinBtn')?.addEventListener('click', async () => {
       closeSettings();
-      setTimeout(() => showPinGate('change'), 180);
+      const rk = deriveRoomKey(state.roomCode);
+      let mode = 'setup';
+      try {
+        const res = await fetch(`${WORKER_HTTP}/room/pastor-auth/status?roomKey=${encodeURIComponent(rk)}`, { cache: 'no-store' });
+        const d = await res.json();
+        if (d && d.hasPin) mode = 'change';
+      } catch (_) {}
+      setTimeout(() => showPinGate(mode), 190);
     });
 
     // Resize & Visibility Catch-up
     window.addEventListener('resize', () => {
       updateResponsiveLayout();
       applyDockPosition();
+      if (state.overlayStyle === 'wheel') {
+        if (state.drawerOpen) positionGearNearHandle();
+        renderGearWheel();
+      }
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.unlocked) {
@@ -1192,7 +1514,10 @@
     }
 
     initEmojiGrid();
+    initGearCogSvg();
     setupDraggableHandle();
+    setupGearWheelSpin();
+    applyOverlayStyleAndScale();
     bindEvents();
     registerSw();
     checkPastorAuthAndBoot();

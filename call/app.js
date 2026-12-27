@@ -370,16 +370,12 @@
         openPastorPinModal('verify');
         return;
       }
-      // First time ever for this church room -> Pastor sets the password once!
-      openPastorPinModal('setup');
+      // If Pastor has not set an extra separate Pastor PIN yet, universal 1004 gate already authenticated!
+      selectRole('pastor', persistRole);
+      if (successToast) showToast(successToast);
     } catch (_) {
-      // Offline fallback: if already unlocked once before on this device, allow entry
-      if (localVer > 0) {
-        selectRole('pastor', persistRole);
-        if (successToast) showToast(successToast);
-      } else {
-        openPastorPinModal('verify');
-      }
+      selectRole('pastor', persistRole);
+      if (successToast) showToast(successToast);
     }
   }
 
@@ -1889,7 +1885,16 @@
     $('settingsRolePastorBtn').addEventListener('click', () => requestPastorAccess(true, '🙏 목사님용 화면으로 전환했습니다.'));
     $('settingsRoleStaffBtn').addEventListener('click', () => { selectRole('staff'); showToast('🛎️ 직원용 화면으로 전환했습니다.'); });
 
-    $('settingsChangePastorPinBtn')?.addEventListener('click', () => openPastorPinModal('change'));
+    $('settingsChangePastorPinBtn')?.addEventListener('click', async () => {
+      const rk = deriveCloudTopicBase(roomCode);
+      try {
+        const res = await fetch(`${PUSH_WORKER_URL}/room/pastor-auth/status?roomKey=${encodeURIComponent(rk)}`, { cache: 'no-store' });
+        const d = await res.json();
+        openPastorPinModal(d && d.hasPin ? 'change' : 'setup');
+      } catch (_) {
+        openPastorPinModal('change');
+      }
+    });
     $('cancelPastorPinBtn')?.addEventListener('click', () => {
       closePastorPinModal();
       if (!role) selectRole('', false);
