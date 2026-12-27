@@ -1133,6 +1133,35 @@ label { display: block; font-size: 12px; font-weight: 750; color: var(--text-sub
   font-weight: 750;
   color: #e0f2fe;
 }
+.search-upload-dropbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px 12px;
+  margin: 0 0 11px;
+  border-radius: 13px;
+  border: 1.5px dashed rgba(110, 231, 183, 0.45);
+  background: rgba(16, 185, 129, 0.10);
+  color: #d1fae5;
+  font-size: 12.2px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.search-upload-dropbar:hover {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(110, 231, 183, 0.8);
+}
+.search-card.is-drag-over {
+  border-color: #6ee7b7 !important;
+  box-shadow: 0 0 0 2.5px rgba(52, 211, 153, 0.55), 0 18px 40px rgba(0, 0, 0, 0.45) !important;
+}
+.search-card.is-drag-over .search-upload-dropbar {
+  background: rgba(16, 185, 129, 0.30);
+  border-color: #a7f3d0;
+  transform: scale(1.01);
+}
 
 /* ==================== SETTINGS TAB ==================== */
 .settings-card h2 { margin: 0 0 16px; font-size: 18px; font-weight: 850; }

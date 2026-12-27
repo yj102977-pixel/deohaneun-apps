@@ -1931,9 +1931,13 @@
     $('finalGoBuilderBtn')?.addEventListener('click', () => switchTab('builder'));
 
     // Multi-file direct upload (JPG / JPEG / PNG / WebP / HEIC / PDF) -> adds each file directly as a song card!
-    $('quickMultiSheetInput')?.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files || []);
-      e.target.value = '';
+    async function handleDirectSheetFilesUpload(fileList) {
+      const files = Array.from(fileList || []).filter((f) => {
+        if (!f) return false;
+        const name = f.name || '';
+        return (f.type && (f.type.startsWith('image/') || f.type === 'application/pdf'))
+          || /\.(jpg|jpeg|png|webp|gif|heic|pdf)$/i.test(name);
+      });
       if (!files.length) return;
       showToast(`📷 악보 파일 ${files.length}개 불러오는 중...`, 2000);
       let addedCount = 0;
@@ -1987,7 +1991,40 @@
         renderFinalView();
         showToast(`✅ 악보 파일 ${addedCount}곡 추가 완료! (총 ${state.conti.songs.length}곡 — 제목·키·송폼을 자유롭게 수정하세요)`, 3400);
       }
+    }
+
+    $('quickMultiSheetInput')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      await handleDirectSheetFilesUpload(files);
     });
+
+    // Drag & Drop JPG/PNG/WebP/HEIC/PDF directly onto the "찬송가 · 찬양 · CCM 악보 검색" card!
+    const searchDropzone = $('searchCardDropzone');
+    if (searchDropzone) {
+      ['dragenter', 'dragover'].forEach((evtName) => {
+        searchDropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          searchDropzone.classList.add('is-drag-over');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evtName) => {
+        searchDropzone.addEventListener(evtName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (evtName === 'drop' || e.target === searchDropzone) {
+            searchDropzone.classList.remove('is-drag-over');
+          }
+        });
+      });
+      searchDropzone.addEventListener('drop', async (e) => {
+        const dtFiles = e.dataTransfer && e.dataTransfer.files;
+        if (dtFiles && dtFiles.length) {
+          await handleDirectSheetFilesUpload(dtFiles);
+        }
+      });
+    }
     $('clearSetlistBtn')?.addEventListener('click', () => {
       if (!state.conti.songs.length) return;
       if (!window.confirm('현재 콘티 곡 목록을 모두 비울까요?')) return;

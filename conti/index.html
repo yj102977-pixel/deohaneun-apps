@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -114,16 +114,23 @@
       </div>
 
       <!-- Song Search & Library Card -->
-      <div class="glass card search-card">
+      <div class="glass card search-card" id="searchCardDropzone">
         <div class="card-head">
           <h2>🔍 찬송가 · 찬양 · CCM 악보 검색</h2>
-          <button id="openNewSongModalBtn" class="btn-soft-accent" type="button">＋ MusicXML · PDF · 새 악보</button>
+          <div class="head-actions">
+            <label class="btn-soft-accent file-btn-lbl" for="quickMultiSheetInput">📷 JPG·PNG·PDF 업로드</label>
+            <button id="openNewSongModalBtn" class="btn-glass-sm" type="button">＋ MusicXML · 새 악보</button>
+          </div>
         </div>
 
         <div class="search-input-row">
           <input id="songSearchInput" type="search" placeholder="찬송가 번호(305, 79), 곡 제목(주 은혜임을, 광야를 지나며), 사역자 검색..." />
           <button id="onlineSearchBtn" class="btn-glass-sm" type="button">🌐 온라인 전체 검색</button>
         </div>
+
+        <label class="search-upload-dropbar" for="quickMultiSheetInput">
+          <span>📷 직접 캡처·다운로드한 <b>JPG · PNG · WebP · HEIC · PDF</b> 악보 파일을 <b>여기 끌어다 놓거나 탭</b>해서 바로 업로드하세요 (여러 장 동시 업로드 가능)</span>
+        </label>
 
         <div class="filter-chips" role="tablist">
           <button class="chip active" data-cat="all" type="button">자동 내장 전체 (<span id="countAll">0</span>곡)</button>
@@ -409,10 +416,10 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="music-engine.js?v=6"></script>
-  <script src="musicxml-parser.js?v=6"></script>
-  <script src="song-library.js?v=6"></script>
-  <script src="markup-layer.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="music-engine.js?v=7"></script>
+  <script src="musicxml-parser.js?v=7"></script>
+  <script src="song-library.js?v=7"></script>
+  <script src="markup-layer.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
