@@ -1,0 +1,108 @@
+name: Build DeohaneunChurchCall Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/android/**'
+      - 'call/icon-512.png'
+      - '.github/workflows/build-android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build and sign DeohaneunChurchCall.apk
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
+          PLATFORM=$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n 1)
+          ANDROID_JAR="$PLATFORM/android.jar"
+          echo "Using SDK=$SDK BUILD_TOOLS=$BUILD_TOOLS PLATFORM=$PLATFORM"
+
+          WORK="build-apk-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK/res/mipmap-xxxhdpi" "$WORK/res/mipmap-xxhdpi" "$WORK/res/values" "$WORK/gen" "$WORK/classes" "$WORK/dex"
+
+          cp native/android/res/values/styles.xml "$WORK/res/values/styles.xml"
+          cp call/icon-512.png "$WORK/res/mipmap-xxxhdpi/ic_launcher.png"
+          cp call/icon-192.png "$WORK/res/mipmap-xxhdpi/ic_launcher.png"
+
+          "$BUILD_TOOLS/aapt2" compile --dir "$WORK/res" -o "$WORK/res.zip"
+          "$BUILD_TOOLS/aapt2" link \
+            -o "$WORK/app-unaligned.apk" \
+            -I "$ANDROID_JAR" \
+            --manifest native/android/AndroidManifest.xml \
+            --java "$WORK/gen" \
+            "$WORK/res.zip" \
+            --auto-add-overlay
+
+          javac --release 11 \
+            -classpath "$ANDROID_JAR" \
+            -d "$WORK/classes" \
+            "$WORK/gen/com/deohaneun/churchcall/R.java" \
+            native/android/src/com/deohaneun/churchcall/*.java
+
+          "$BUILD_TOOLS/d8" \
+            --min-api 26 \
+            --lib "$ANDROID_JAR" \
+            --output "$WORK/dex" \
+            $(find "$WORK/classes" -name '*.class')
+
+          (cd "$WORK/dex" && zip -u ../app-unaligned.apk classes.dex)
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$WORK/app-unaligned.apk" "$WORK/app-aligned.apk"
+
+          keytool -genkeypair -v \
+            -keystore "$WORK/release.keystore" \
+            -storetype PKCS12 \
+            -storepass deohaneun2026 \
+            -keypass deohaneun2026 \
+            -alias churchcall \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Deohaneun Church, OU=Media, O=Deohaneun Church, L=Seoul, ST=Seoul, C=KR"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$WORK/release.keystore" \
+            --ks-pass pass:deohaneun2026 \
+            --key-pass pass:deohaneun2026 \
+            --ks-key-alias churchcall \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$WORK/DeohaneunChurchCall.apk" \
+            "$WORK/app-aligned.apk"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose "$WORK/DeohaneunChurchCall.apk"
+          ls -lh "$WORK/DeohaneunChurchCall.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeohaneunChurchCall-apk
+          path: build-apk-work/DeohaneunChurchCall.apk
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 build-apk-work/DeohaneunChurchCall.apk --clobber
+          else
+            gh release create v1.0.0 build-apk-work/DeohaneunChurchCall.apk \
+              --title "더하는교회호출 Android 앱 (v1.0.0)" \
+              --notes "갤럭시/안드로이드 홈 화면에 바로 설치하는 정식 .apk 파일입니다. (목사님용 + 직원용 백그라운드 실시간 알림 내장)"
+          fi

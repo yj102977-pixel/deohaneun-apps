@@ -140,6 +140,12 @@
           <div class="unlock-audio-hint" id="unlockAudioHint">
             🔒 화면을 한 번만 탭하면 <b>앱을 꺼도 오는 공식 잠금화면 푸시(APNs/FCM)</b>와 알림음이 자동 활성화됩니다.
           </div>
+
+          <div id="staffPushActionRow" style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+            <button class="primary-glass-btn compact" id="staffDirectPushTestBtn" type="button" style="flex:1; min-width:160px; font-size:12.5px;">
+              🔔 PWA 푸시 활성화 · 테스트
+            </button>
+          </div>
         </div>
 
         <div class="section-toolbar">
@@ -248,12 +254,21 @@
         </div>
 
         <div class="glass-card">
-          <div class="eyebrow">HOME SCREEN APP</div>
-          <h3 class="settings-heading">📱 스마트폰 홈 화면 앱 설치 안내</h3>
-          <p class="small-muted">
-            • <b>아이폰(iOS)</b>: Safari 하단 공유(<code>□↑</code>) → <b>홈 화면에 추가</b><br />
-            • <b>안드로이드</b>: Chrome 상단 <b>앱 설치</b> (또는 메뉴 <code>⋮</code> → 홈 화면에 추가)
+          <div class="eyebrow">NATIVE &amp; HOME SCREEN APP</div>
+          <h3 class="settings-heading">📱 스마트폰 어플로 설치하기</h3>
+          <p class="small-muted" style="margin-bottom:10px;">
+            • <b>갤럭시(안드로이드)</b>: 아래 <b>안드로이드 APK 어플 다운로드</b> 또는 Chrome 상단 <b>앱 설치</b><br />
+            • <b>아이폰(iOS)</b>: Safari 하단 공유(<code>□↑</code>) → <b>홈 화면에 추가</b> (공식 APNs 잠금푸시 자동 지원)
           </p>
+          <a
+            class="primary-glass-btn"
+            href="https://github.com/yj102977-pixel/deohaneun-apps/releases/latest/download/DeohaneunChurchCall.apk"
+            target="_blank"
+            rel="noopener"
+            style="width:100%; text-decoration:none; display:inline-flex; justify-content:center;"
+          >
+            🤖 안드로이드 네이티브 앱(.apk) 다운로드
+          </a>
         </div>
       </section>
     </main>

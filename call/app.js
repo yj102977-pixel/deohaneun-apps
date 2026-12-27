@@ -46,6 +46,7 @@
   let bgKeepAliveEnabled = safeStorageGet('churchcall_bg_keepalive') !== 'off';
   let bgKeepAliveRunning = false;
   let nativePushSubscribed = false;
+  let nativePushProvider = '';
   let nativePushSubscriberCount = 0;
   let subscribedRoomKey = '';
   let keepAliveAudioEl = null;
@@ -273,6 +274,18 @@
     return out;
   }
 
+  function isNativeAndroidApp() {
+    return typeof window !== 'undefined' && Boolean(window.ChurchCallAndroid);
+  }
+
+  function syncNativeBridge() {
+    if (typeof window !== 'undefined' && window.ChurchCallAndroid && typeof window.ChurchCallAndroid.syncConfig === 'function') {
+      try {
+        window.ChurchCallAndroid.syncConfig(role || '', deriveCloudTopicBase(roomCode), deviceId);
+      } catch (_) {}
+    }
+  }
+
   function isIOSDevice() {
     return /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
   }
@@ -335,19 +348,49 @@
       if (resp.ok) {
         const data = await resp.json().catch(() => ({}));
         nativePushSubscribed = true;
+        nativePushProvider = data.provider || 'Web Push';
         subscribedRoomKey = nextRoomKey;
         nativePushSubscriberCount = Number(data.subscribers || 1);
         updateAutoPushStatusUI();
         if (showFeedback) {
-          showToast('🔔 공식 잠금화면 푸시(APNs/FCM) 자동 등록 완료! 앱을 꺼도 알림이 옵니다.');
+          showToast(`🔔 ${nativePushProvider} 공식 PWA 푸시 등록 완료! 앱을 꺼도 알림이 옵니다.`);
         }
         return true;
       }
     } catch (err) {
       console.warn('Web Push registration note:', err);
+      if (showFeedback) {
+        showToast('⚠️ 푸시 등록 오류: ' + (err && err.message ? err.message : '브라우저 권한을 확인해 주세요.'));
+      }
     }
     updateAutoPushStatusUI();
     return false;
+  }
+
+  async function sendDirectSelfPushTest() {
+    if (!nativePushSubscribed) {
+      const ok = await enableAutomaticLockScreenAlerts(true);
+      if (!ok && !nativePushSubscribed) return;
+    }
+    showToast('🚀 Apple APNs / Google FCM 공식 푸시 서버로 테스트 전송 중...');
+    try {
+      const resp = await fetch(`${PUSH_WORKER_URL}/test-push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomKey: deriveCloudTopicBase(roomCode),
+          deviceId
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok) {
+        showToast(`✅ ${data.provider || '공식 푸시'} 전송 성공 (HTTP ${data.status})! 상단 알림 배너를 확인하세요.`);
+      } else {
+        showToast(`⚠️ 푸시 테스트 응답 (${data.status || resp.status}): ${data.detail || data.error || '재등록 필요'}`);
+      }
+    } catch (err) {
+      showToast('❌ 푸시 테스트 연결 실패: ' + (err && err.message ? err.message : '네트워크 확인'));
+    }
   }
 
   async function unregisterNativeWebPush() {
@@ -423,6 +466,7 @@
   function updateAutoPushStatusUI() {
     const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
     const staffBtn = $('staffLockPushBtn');
+    const directPushBtn = $('staffDirectPushTestBtn');
     const settingsStatus = $('settingsAutoPushStatus');
     const settingsBtn = $('settingsEnableAutoPushBtn');
     const hint = $('unlockAudioHint');
@@ -431,9 +475,11 @@
     const kakaoWebView = isKakaoInApp();
 
     if (staffBtn) {
-      staffBtn.classList.toggle('active', nativePushSubscribed || bgKeepAliveRunning);
-      if (nativePushSubscribed) {
-        staffBtn.textContent = '🔔 공식푸시 ON';
+      staffBtn.classList.toggle('active', isNativeAndroidApp() || nativePushSubscribed || bgKeepAliveRunning);
+      if (isNativeAndroidApp()) {
+        staffBtn.textContent = '🤖 앱 백그라운드 ON';
+      } else if (nativePushSubscribed) {
+        staffBtn.textContent = `🔔 ${nativePushProvider === 'Apple APNs' ? 'APNs' : nativePushProvider === 'Google FCM' ? 'FCM' : '공식'}푸시 ON`;
       } else if (bgKeepAliveRunning) {
         staffBtn.textContent = '🔒 화면켜짐 수신ON';
       } else if (iosNonSafari || kakaoWebView || iosNeedsInstall) {
@@ -443,8 +489,22 @@
       }
     }
 
-    if (hint && role === 'staff') {
+    if (directPushBtn) {
       if (nativePushSubscribed) {
+        directPushBtn.textContent = `🚀 ${nativePushProvider || '공식'} 잠금화면 푸시 테스트 보내기`;
+      } else if (iosNonSafari) {
+        directPushBtn.textContent = '🔗 Safari로 열어 공식 푸시 켜기 (주소 복사)';
+      } else if (iosNeedsInstall) {
+        directPushBtn.textContent = '📱 Safari 공유(□↑) → 홈 화면에 추가 필요';
+      } else {
+        directPushBtn.textContent = '🔔 지금 탭해서 PWA 공식 푸시 활성화';
+      }
+    }
+
+    if (hint && role === 'staff') {
+      if (isNativeAndroidApp()) {
+        hint.style.display = 'none';
+      } else if (nativePushSubscribed) {
         hint.style.display = 'none';
       } else if (iosNonSafari) {
         hint.style.display = 'block';
@@ -1151,6 +1211,7 @@
         connectCloudRealtime();
       }
     }
+    syncNativeBridge();
     switchTab('call');
   }
 
@@ -1546,6 +1607,28 @@
       }
       enableAutomaticLockScreenAlerts(true);
     });
+    if ($('staffDirectPushTestBtn')) {
+      $('staffDirectPushTestBtn').addEventListener('click', async () => {
+        if (isIOSNonSafariBrowser()) {
+          const u = new URL(window.location.href);
+          u.search = '';
+          u.searchParams.set('role', 'staff');
+          u.searchParams.set('room', roomCode);
+          navigator.clipboard?.writeText(u.toString()).catch(() => {});
+          showToast('📋 복사 완료! Safari 주소창에 붙여넣고 [공유(□↑) → 홈 화면에 추가]로 열어주세요.');
+          return;
+        }
+        if (nativePushSubscribed) {
+          await sendDirectSelfPushTest();
+        } else {
+          await enableAutomaticLockScreenAlerts(true);
+          if (nativePushSubscribed) {
+            setTimeout(() => sendDirectSelfPushTest(), 500);
+          }
+        }
+      });
+    }
+
     $('staffWakeLockBtn').addEventListener('click', toggleWakeLock);
     $('staffTestSoundBtn').addEventListener('click', async () => {
       await enableAutomaticLockScreenAlerts(false);
@@ -1575,6 +1658,7 @@
         connectCloudRealtime();
       }
       if (role === 'staff') registerNativeWebPush(false);
+      syncNativeBridge();
       updateConnectionBadges(true);
       renderAllViews();
       showToast(`🌿 방 코드 [${roomCode}] 연결 완료!`);
@@ -1583,13 +1667,7 @@
     $('settingsEnableAutoPushBtn').addEventListener('click', async () => {
       if (nativePushSubscribed) {
         playChime(false);
-        const res = await sendNativeWebPushToRoom({
-          title: '더하는교회호출 · 🔔 공식 잠금푸시 테스트',
-          body: '화면이 꺼져 있거나 앱을 닫아도 이렇게 푸시가 도착합니다!',
-          tag: `test-${Date.now()}`,
-          urgent: false
-        });
-        showToast(res && res.sent > 0 ? `✅ 공식 푸시 발송 성공 (${res.sent}대 수신)!` : '✅ 테스트 푸시를 전송했습니다!');
+        await sendDirectSelfPushTest();
         return;
       }
       if (isIOSNonSafariBrowser()) {
@@ -1627,6 +1705,8 @@
       navigator.serviceWorker.addEventListener('message', (ev) => {
         if (ev.data && ev.data.type === 'push_wakeup' && transportMode === 'cloud') {
           pollCloudRoomState(false);
+        } else if (ev.data && ev.data.type === 'push_resubscribed' && role === 'staff') {
+          registerNativeWebPush(false);
         }
       });
     }

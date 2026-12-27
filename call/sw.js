@@ -1,4 +1,5 @@
-const CACHE_NAME = 'deohaneun-call-v7';
+const CACHE_NAME = 'deohaneun-call-v8';
+const VAPID_PUBLIC_KEY = 'BOcgS_T8FVQN3_3aB4rZAORbM7KmkWDnNoa_WM6LWoC9ctpJ9roHb08pD6F5Q2dlwKsQt-5MVAD7r9DK6Baijvo';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -90,6 +91,31 @@ self.addEventListener('notificationclick', (event) => {
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }
+    })()
+  );
+});
+
+// Automatically re-subscribe if Apple APNs or Google FCM rotates push keys in the background
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const b64ToBytes = (str) => {
+    const pad = '='.repeat((4 - (str.length % 4)) % 4);
+    const raw = atob((str + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  };
+  event.waitUntil(
+    (async () => {
+      try {
+        const sub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY)
+        });
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const c of clients) {
+          c.postMessage({ type: 'push_resubscribed', subscription: sub.toJSON() });
+        }
+      } catch (_) {}
     })()
   );
 });
