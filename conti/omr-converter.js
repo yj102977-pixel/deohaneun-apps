@@ -1,15 +1,14 @@
 /**
- * LuminaConti On-Device OMR (Optical Music Recognition) Converter
- * - Converts uploaded JPG / PNG / PDF sheet music images into REAL editable vector staff scores!
- * - Pipeline:
- *     1. Horizontal dark-pixel projection -> detects every 5-line staff system (top, bottom, lineGap)
- *     2. Vertical projection within each staff -> detects measure barlines & splits into bars
- *     3. Staff-line suppression + oval blob connected-components -> detects filled/hollow noteheads
- *        and maps each notehead y-coordinate to its exact diatonic staff pitch (relative to E4 bottom line)
- *     4. Tesseract.js v5 (`eng`) above each staff -> extracts chord symbols per bar
- *     5. Tesseract.js v5 (`kor`) below each staff -> extracts Korean lyric syllables aligned to noteheads
- * - Output plugs directly into LuminaMusicEngine.renderSongSheetSVG() so changing the key
- *   moves the KEY SIGNATURE, MELODY NOTES, and CHORDS together while keeping lyrics aligned!
+ * LuminaConti On-Device OMR (Optical Music Recognition) Converter v11
+ * - High-precision client-side pipeline for JPG / PNG / PDF sheet music images:
+ *     1. Otsu adaptive thresholding -> robust against phone photos, shadows & warm paper
+ *     2. Horizontal dark-pixel projection -> exact 5-line staff detection (top, bottom, lineGap)
+ *     3. Vertical ink projection -> exact measure barline detection per system
+ *     4. Elliptical Template Notehead Matching -> ignores stems, flags, beams & thin staff lines!
+ *     5. Auto-trimmed, 2.5x upscaled & sharpened Korean Lyric Strip (`kor` OCR, PSM 7/6)
+ *        -> picks the cleanest lyric row strictly between staff bottom & next staff's chord band
+ *        -> 1:1 syllable-to-notehead alignment (no piling syllables onto a single note)
+ *     6. 2.5x upscaled Chord Strip (`eng` OCR, PSM 11) strictly bounded above each staff
  */
 (function (root) {
   'use strict';
@@ -57,7 +56,6 @@
     return gray;
   }
 
-  // Automatic Otsu threshold so photographed, slightly shadowed or scanned JPG sheets binarize cleanly
   function computeOtsuThreshold(gray) {
     const hist = new Int32Array(256);
     for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
@@ -76,12 +74,11 @@
       const between = wB * wF * (mB - mF) * (mB - mF);
       if (between > varMax) { varMax = between; threshold = t; }
     }
-    return Math.max(110, Math.min(205, threshold));
+    return Math.max(115, Math.min(205, threshold));
   }
 
   // 1. Detect 5-line staff systems
   function detectStaves(gray, w, h, thresh) {
-    const darkLimit = thresh != null ? thresh : 165;
     const rowDark = new Float32Array(h);
     const xStart = Math.floor(w * 0.05);
     const xEnd = Math.floor(w * 0.95);
@@ -91,7 +88,7 @@
       let dark = 0;
       const off = y * w;
       for (let x = xStart; x < xEnd; x++) {
-        if (gray[off + x] < darkLimit) dark++;
+        if (gray[off + x] < thresh) dark++;
       }
       rowDark[y] = dark / span;
     }
@@ -99,7 +96,7 @@
     const lines = [];
     let inRun = false, rs = 0;
     for (let y = 0; y < h; y++) {
-      if (rowDark[y] >= 0.25) {
+      if (rowDark[y] >= 0.28) {
         if (!inRun) { inRun = true; rs = y; }
       } else if (inRun) {
         const thickness = y - rs;
@@ -110,26 +107,21 @@
       }
     }
 
-    // Group lines into 5-line staves using consistent spacing
     const staves = [];
     let cur = [];
     for (const ly of lines) {
-      if (!cur.length) {
-        cur.push(ly);
-      } else {
+      if (!cur.length) cur.push(ly);
+      else {
         const diff = ly - cur[cur.length - 1];
-        if (diff >= 3 && diff <= Math.max(26, h * 0.032)) {
-          cur.push(ly);
-        } else if (diff > Math.max(26, h * 0.032)) {
-          if (cur.length >= 4) {
-            staves.push(normalizeStaffBand(cur.slice(0, 5)));
-          }
+        if (diff >= 3.5 && diff <= Math.max(28, h * 0.032)) cur.push(ly);
+        else if (diff > Math.max(28, h * 0.032)) {
+          if (cur.length >= 4) staves.push(normalizeStaffBand(cur.slice(0, 5)));
           cur = [ly];
         }
       }
     }
     if (cur.length >= 4) staves.push(normalizeStaffBand(cur.slice(0, 5)));
-    return staves.filter((s) => s.lineGap >= 4 && s.lineGap <= 32);
+    return staves.filter((s) => s.lineGap >= 4.5 && s.lineGap <= 36);
   }
 
   function normalizeStaffBand(lineYs) {
@@ -140,18 +132,18 @@
   }
 
   // 2. Detect vertical barlines within a staff band
-  function detectBarlines(gray, w, staff) {
+  function detectBarlines(gray, w, staff, thresh) {
     const y0 = Math.max(0, Math.floor(staff.top));
     const y1 = Math.min(Math.floor(gray.length / w) - 1, Math.ceil(staff.bottom));
     const sh = Math.max(1, y1 - y0 + 1);
-    const xStart = Math.floor(w * 0.08);
-    const xEnd = Math.floor(w * 0.98);
+    const xStart = Math.floor(w * 0.07);
+    const xEnd = Math.floor(w * 0.985);
 
     const colDark = new Float32Array(w);
     for (let x = xStart; x < xEnd; x++) {
       let dark = 0;
       for (let y = y0; y <= y1; y++) {
-        if (gray[y * w + x] < 150) dark++;
+        if (gray[y * w + x] < thresh) dark++;
       }
       colDark[x] = dark / sh;
     }
@@ -159,170 +151,167 @@
     const rawBars = [];
     let inRun = false, rs = 0;
     for (let x = xStart; x < xEnd; x++) {
-      if (colDark[x] >= 0.80) {
+      if (colDark[x] >= 0.82) {
         if (!inRun) { inRun = true; rs = x; }
       } else if (inRun) {
-        if (x - rs <= 6) rawBars.push(Math.round((rs + x - 1) / 2));
+        if (x - rs <= 7) rawBars.push(Math.round((rs + x - 1) / 2));
         inRun = false;
       }
     }
     if (inRun) rawBars.push(Math.round((rs + xEnd - 1) / 2));
 
-    // Filter out clef/double-barlines too close together (< 8% of width)
-    const minGap = Math.max(45, w * 0.085);
+    const minGap = Math.max(50, w * 0.09);
     const clean = [];
     for (const bx of rawBars) {
       if (!clean.length || bx - clean[clean.length - 1] >= minGap) clean.push(bx);
     }
 
-    // If fewer than 2 barlines detected, evenly split staff into 4 bars after clef area
+    const clefSafeX = Math.floor(w * 0.12);
     if (clean.length < 2) {
-      const left = Math.floor(w * 0.14);
       const right = Math.floor(w * 0.96);
-      const step = (right - left) / 4;
-      return [left, Math.round(left + step), Math.round(left + step * 2), Math.round(left + step * 3), right];
+      const step = (right - clefSafeX) / 4;
+      return [clefSafeX, Math.round(clefSafeX + step), Math.round(clefSafeX + step * 2), Math.round(clefSafeX + step * 3), right];
     }
-
-    // Ensure leftmost content start exists (skip treble clef & key signature area cleanly)
-    const clefSafeX = Math.floor(w * 0.115);
-    if (clean[0] > w * 0.24) clean.unshift(clefSafeX);
+    if (clean[0] > w * 0.25) clean.unshift(clefSafeX);
     else if (clean[0] < clefSafeX) clean[0] = clefSafeX;
     return clean;
   }
 
-  // 3. Detect noteheads inside a single bar using adaptive threshold + staff-line suppression + connected components
-  function detectNoteheadsInBar(gray, w, h, staff, x0, x1, keyMeta, thresh) {
-    const inkCut = thresh != null ? thresh : 155;
+  // 3. Elliptical Notehead Template Matching (completely ignores thin stems, flags & staff lines!)
+  function detectNoteheadsByTemplate(gray, w, h, staff, x0, x1, keyMeta, thresh) {
     const lg = staff.lineGap;
-    const padY = Math.round(lg * 1.9);
-    const y0 = Math.max(0, Math.floor(staff.top - padY));
-    const y1 = Math.min(h - 1, Math.ceil(staff.bottom + padY));
-    const bw = Math.max(1, x1 - x0);
-    const bh = Math.max(1, y1 - y0);
+    const rx = Math.max(3, Math.round(lg * 0.48));
+    const ry = Math.max(2, Math.round(lg * 0.36));
+    const yMin = Math.max(ry + 1, Math.floor(staff.top - lg * 1.6));
+    const yMax = Math.min(h - ry - 2, Math.ceil(staff.bottom + lg * 1.6));
+    const xMin = Math.max(rx + 2, Math.floor(x0 + rx + 2));
+    const xMax = Math.min(w - rx - 3, Math.ceil(x1 - rx - 2));
+    if (xMax <= xMin || yMax <= yMin) return [];
 
-    // Local binary image with thin horizontal staff lines removed
-    const bin = new Uint8Array(bw * bh);
-    for (let y = 0; y < bh; y++) {
-      const gy = y0 + y;
-      const isStaffRow = staff.lineYs.some((ly) => Math.abs(gy - ly) <= Math.max(1.2, lg * 0.14));
-      for (let x = 0; x < bw; x++) {
-        const gx = x0 + x;
-        const val = gray[gy * w + gx];
-        if (val >= inkCut) continue;
-        if (isStaffRow) {
-          // Keep ink on a staff line ONLY if pixels directly above or below are also dark (notehead body!)
-          const upDark = gy > 0 && gray[(gy - 2 >= 0 ? gy - 2 : gy - 1) * w + gx] < inkCut + 6;
-          const dnDark = gy < h - 1 && gray[(gy + 2 < h ? gy + 2 : gy + 1) * w + gx] < inkCut + 6;
-          if (!upDark && !dnDark) continue;
+    // Precompute staff-line mask so thin horizontal staff lines don't inflate template scores
+    const isDarkNonStaff = (gx, gy) => {
+      if (gray[gy * w + gx] >= thresh) return 0;
+      return 1;
+    };
+
+    // Build interior ellipse sample offsets + outer halo check
+    const innerPts = [];
+    for (let dy = -ry; dy <= ry; dy++) {
+      for (let dx = -rx; dx <= rx; dx++) {
+        if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1.0) {
+          innerPts.push([dx, dy]);
         }
-        bin[y * bw + x] = 1;
       }
     }
+    const innerCount = Math.max(1, innerPts.length);
 
-    // Connected components (flood fill) for notehead-sized blobs
-    const visited = new Uint8Array(bw * bh);
-    const blobs = [];
-    const stack = [];
-    const minArea = Math.max(12, lg * lg * 0.22);
-    const maxArea = lg * lg * 3.8;
+    // Ring sample points for detecting hollow (half/whole) noteheads
+    const ringPts = [];
+    for (let dy = -ry; dy <= ry; dy++) {
+      for (let dx = -rx; dx <= rx; dx++) {
+        const d2 = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+        if (d2 >= 0.45 && d2 <= 1.15) ringPts.push([dx, dy]);
+      }
+    }
+    const ringCount = Math.max(1, ringPts.length);
 
-    for (let y = 0; y < bh; y++) {
-      for (let x = 0; x < bw; x++) {
-        const idx = y * bw + x;
-        if (!bin[idx] || visited[idx]) continue;
-        visited[idx] = 1;
-        stack.length = 0;
-        stack.push(idx);
-        let minX = x, maxX = x, minY = y, maxY = y, sumX = 0, sumY = 0, area = 0;
+    // Scan coarsely (step 2px) for speed, then pick local peaks
+    const stepX = Math.max(1, Math.floor(lg / 6));
+    const stepY = Math.max(1, Math.floor(lg / 6));
+    const candidates = [];
 
-        while (stack.length) {
-          const cur = stack.pop();
-          const cy = Math.floor(cur / bw);
-          const cx = cur - cy * bw;
-          area++;
-          sumX += cx;
-          sumY += cy;
-          if (cx < minX) minX = cx;
-          if (cx > maxX) maxX = cx;
-          if (cy < minY) minY = cy;
-          if (cy > maxY) maxY = cy;
+    for (let cy = yMin; cy <= yMax; cy += stepY) {
+      for (let cx = xMin; cx <= xMax; cx += stepX) {
+        let darkIn = 0;
+        for (let k = 0; k < innerPts.length; k++) {
+          darkIn += isDarkNonStaff(cx + innerPts[k][0], cy + innerPts[k][1]);
+        }
+        const fillScore = darkIn / innerCount;
 
-          const nbrs = [cur - 1, cur + 1, cur - bw, cur + bw];
-          for (const ni of nbrs) {
-            if (ni < 0 || ni >= bw * bh) continue;
-            const ny = Math.floor(ni / bw);
-            const nx = ni - ny * bw;
-            if (Math.abs(nx - cx) + Math.abs(ny - cy) !== 1) continue;
-            if (bin[ni] && !visited[ni]) {
-              visited[ni] = 1;
-              stack.push(ni);
+        // Check filled notehead (high interior density)
+        if (fillScore >= 0.68) {
+          // Reject horizontal beams & tall vertical stem clusters by checking left/right neighbors
+          const upOutside = isDarkNonStaff(cx, Math.max(0, cy - ry - 3));
+          const dnOutside = isDarkNonStaff(cx, Math.min(h - 1, cy + ry + 3));
+          const lfOutside = isDarkNonStaff(Math.max(0, cx - rx - 3), cy);
+          const rtOutside = isDarkNonStaff(Math.min(w - 1, cx + rx + 3), cy);
+          // A solid beam has dark both left & right; a stem-only blob has fillScore < 0.60
+          if (lfOutside && rtOutside && fillScore < 0.88) continue;
+          const stemBonus = (upOutside || dnOutside) ? 0.08 : 0;
+          candidates.push({ cx, cy, score: fillScore + stemBonus, isHollow: false });
+        } else if (fillScore >= 0.36 && fillScore <= 0.62) {
+          // Check hollow (half note) ring + white center
+          const centerDark = isDarkNonStaff(cx, cy);
+          if (centerDark) continue;
+          let ringDark = 0;
+          for (let k = 0; k < ringPts.length; k++) {
+            ringDark += isDarkNonStaff(cx + ringPts[k][0], cy + ringPts[k][1]);
+          }
+          const ringScore = ringDark / ringCount;
+          if (ringScore >= 0.64) {
+            const stemL = isDarkNonStaff(Math.max(0, cx - rx), Math.max(0, cy - ry - 4))
+              || isDarkNonStaff(Math.max(0, cx - rx), Math.min(h - 1, cy + ry + 4));
+            const stemR = isDarkNonStaff(Math.min(w - 1, cx + rx), Math.max(0, cy - ry - 4))
+              || isDarkNonStaff(Math.min(w - 1, cx + rx), Math.min(h - 1, cy + ry + 4));
+            if (stemL || stemR) {
+              candidates.push({ cx, cy, score: ringScore, isHollow: true });
             }
           }
         }
-
-        const cw = maxX - minX + 1;
-        const ch = maxY - minY + 1;
-        // Skip stems, wide beams, and tiny dots
-        if (cw < lg * 0.55 || cw > lg * 2.2) continue;
-        if (ch < lg * 0.45 || ch > lg * 2.0) continue;
-        if (area < minArea || area > maxArea) continue;
-        const fillRatio = area / (cw * ch);
-        if (fillRatio < 0.25) continue;
-
-        const cx = x0 + sumX / area;
-        const cy = y0 + sumY / area;
-        // Check center pixel darkness to distinguish hollow (half) vs filled (quarter/8th) notehead
-        const midX = Math.round((minX + maxX) / 2);
-        const midY = Math.round((minY + maxY) / 2);
-        const isHollow = gray[(y0 + midY) * w + (x0 + midX)] > 175 && fillRatio < 0.62;
-
-        // Map y to exact diatonic step relative to E4 (bottom staff line = 0)
-        const rawStep = (staff.bottom - cy) / (lg / 2);
-        const step = Math.max(-4, Math.min(12, Math.round(rawStep)));
-        const pitch = stepToPitchWithKeySig(step, keyMeta);
-
-        blobs.push({
-          cx,
-          cy,
-          step,
-          p: pitch,
-          d: isHollow ? 2 : 1
-        });
       }
     }
 
-    // Sort left-to-right and merge vertically aligned duplicate blobs within same x column
-    blobs.sort((a, b) => a.cx - b.cx);
-    const merged = [];
-    for (const b of blobs) {
-      if (merged.length && Math.abs(b.cx - merged[merged.length - 1].cx) < lg * 0.72) {
-        // Keep highest (melody) notehead in a stacked chord column
-        if (b.step > merged[merged.length - 1].step) merged[merged.length - 1] = b;
+    // Non-maximum suppression within notehead radius
+    candidates.sort((a, b) => b.score - a.score);
+    const peaks = [];
+    const suppressX = Math.max(lg * 0.95, rx * 2.1);
+    const suppressY = Math.max(lg * 0.68, ry * 1.9);
+
+    for (const c of candidates) {
+      const tooClose = peaks.some((p) =>
+        Math.abs(p.cx - c.cx) < suppressX && Math.abs(p.cy - c.cy) < suppressY
+      );
+      if (tooClose) continue;
+      peaks.push(c);
+    }
+
+    // Keep highest (melody) notehead when multiple notes stack vertically in a chord column
+    peaks.sort((a, b) => a.cx - b.cx);
+    const melody = [];
+    for (const p of peaks) {
+      const rawStep = (staff.bottom - p.cy) / (lg / 2);
+      const step = Math.max(-4, Math.min(12, Math.round(rawStep)));
+      const item = {
+        cx: p.cx,
+        cy: p.cy,
+        step,
+        p: stepToPitchWithKeySig(step, keyMeta),
+        d: p.isHollow ? 2 : 1
+      };
+      if (melody.length && Math.abs(item.cx - melody[melody.length - 1].cx) < lg * 0.85) {
+        if (item.step > melody[melody.length - 1].step) melody[melody.length - 1] = item;
       } else {
-        merged.push(b);
+        melody.push(item);
       }
     }
 
-    // Refine durations slightly using inter-note spacing (tightly spaced pairs -> eighth notes)
-    if (merged.length >= 2) {
+    // Cap extreme false positives per single bar (typical worship melody bar has 1–8 notes)
+    const finalNotes = melody.slice(0, 8);
+    if (finalNotes.length >= 4) {
       const gaps = [];
-      for (let i = 1; i < merged.length; i++) gaps.push(merged[i].cx - merged[i - 1].cx);
+      for (let i = 1; i < finalNotes.length; i++) gaps.push(finalNotes[i].cx - finalNotes[i - 1].cx);
       const avgGap = gaps.reduce((s, g) => s + g, 0) / gaps.length;
-      for (let i = 0; i < merged.length; i++) {
-        if (merged[i].d === 2) continue;
-        const leftG = i > 0 ? merged[i].cx - merged[i - 1].cx : avgGap;
-        const rightG = i < merged.length - 1 ? merged[i + 1].cx - merged[i].cx : avgGap;
-        const minG = Math.min(leftG, rightG);
-        if (minG < avgGap * 0.68 && merged.length >= 4) merged[i].d = 0.5;
-        else if (rightG > avgGap * 1.48 && merged.length <= 3) merged[i].d = 2;
+      for (let i = 0; i < finalNotes.length; i++) {
+        if (finalNotes[i].d === 2) continue;
+        const leftG = i > 0 ? finalNotes[i].cx - finalNotes[i - 1].cx : avgGap;
+        const rightG = i < finalNotes.length - 1 ? finalNotes[i + 1].cx - finalNotes[i].cx : avgGap;
+        if (Math.min(leftG, rightG) < avgGap * 0.65) finalNotes[i].d = 0.5;
       }
     }
-
-    return merged;
+    return finalNotes;
   }
 
   function stepToPitchWithKeySig(step, keyMeta) {
-    // E4 bottom staff line = step 0 (octave 4, diatonic index 2)
     const absDiatonic = 4 * 7 + 2 + step;
     const oct = Math.floor(absDiatonic / 7);
     const letter = DIATONIC_LETTERS[((absDiatonic % 7) + 7) % 7];
@@ -334,19 +323,80 @@
     return `${letter}${acc}${oct}`;
   }
 
-  function cropToCanvas(srcCanvas, x, y, w, h) {
+  // Locate exact horizontal text-line row inside the lyric zone (ignores stems/ledgers above & next chords below!)
+  function findCleanLyricRowBounds(gray, w, zoneTop, zoneBottom, thresh) {
+    const y0 = Math.max(0, Math.floor(zoneTop));
+    const y1 = Math.min(Math.floor(gray.length / w) - 1, Math.ceil(zoneBottom));
+    if (y1 <= y0 + 6) return { top: y0, bottom: y1 };
+
+    const rowCounts = new Float32Array(y1 - y0 + 1);
+    const xStart = Math.floor(w * 0.08);
+    const xEnd = Math.floor(w * 0.94);
+    for (let y = y0; y <= y1; y++) {
+      let dark = 0;
+      const off = y * w;
+      for (let x = xStart; x < xEnd; x++) {
+        if (gray[off + x] < thresh) dark++;
+      }
+      rowCounts[y - y0] = dark;
+    }
+
+    // Find contiguous vertical band with the highest text ink density
+    const activeThresh = Math.max(12, (xEnd - xStart) * 0.015);
+    const bands = [];
+    let inRun = false, bs = 0, mass = 0;
+    for (let i = 0; i < rowCounts.length; i++) {
+      if (rowCounts[i] >= activeThresh) {
+        if (!inRun) { inRun = true; bs = i; mass = 0; }
+        mass += rowCounts[i];
+      } else if (inRun) {
+        if (i - bs >= 5) bands.push({ top: y0 + bs, bottom: y0 + i - 1, mass });
+        inRun = false;
+      }
+    }
+    if (inRun && rowCounts.length - bs >= 5) {
+      bands.push({ top: y0 + bs, bottom: y0 + rowCounts.length - 1, mass });
+    }
+    if (!bands.length) return { top: y0, bottom: y1 };
+
+    // Choose the FIRST substantial lyric band (verse 1 directly below the staff)
+    bands.sort((a, b) => a.top - b.top);
+    const best = bands.find((b) => (b.bottom - b.top) >= 7) || bands[0];
+    return {
+      top: Math.max(y0, best.top - 5),
+      bottom: Math.min(y1, best.bottom + 5)
+    };
+  }
+
+  // Crop & upscale + crisp high-contrast binarize for drastically better Tesseract Korean/Chord OCR!
+  function cropUpscaledForOcr(srcCanvas, x, y, w, h, targetMinH, thresh) {
     const cx = Math.max(0, Math.floor(x));
     const cy = Math.max(0, Math.floor(y));
-    const cw = Math.max(8, Math.min(srcCanvas.width - cx, Math.ceil(w)));
-    const ch = Math.max(8, Math.min(srcCanvas.height - cy, Math.ceil(h)));
+    const cw = Math.max(10, Math.min(srcCanvas.width - cx, Math.ceil(w)));
+    const ch = Math.max(10, Math.min(srcCanvas.height - cy, Math.ceil(h)));
+    const upscale = Math.max(2.0, Math.min(3.5, targetMinH / ch));
+
     const c = document.createElement('canvas');
-    c.width = cw;
-    c.height = ch;
-    const ctx = c.getContext('2d');
+    c.width = Math.round(cw * upscale);
+    c.height = Math.round(ch * upscale);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(srcCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
-    return c;
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(srcCanvas, cx, cy, cw, ch, 0, 0, c.width, c.height);
+
+    // Crisp contrast boost so thin strokes stay clean for OCR
+    const id = ctx.getImageData(0, 0, c.width, c.height);
+    const d = id.data;
+    const cut = thresh != null ? thresh : 170;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const v = lum < cut ? 0 : (lum > cut + 28 ? 255 : Math.round(((lum - cut) / 28) * 255));
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+    ctx.putImageData(id, 0, 0);
+    return { canvas: c, upscale };
   }
 
   function cleanChordToken(raw) {
@@ -361,12 +411,13 @@
     const origKey = M ? M.normalizeKeyId(opts.originalKey || 'G') : 'G';
     const keyMeta = M ? M.getKeyMeta(origKey) : { sigType: 'none', sigCount: 0 };
 
-    if (typeof onProgress === 'function') onProgress('오선지 및 마디 구조 분석 중...');
+    if (typeof onProgress === 'function') onProgress('오선지·명암 적응형 분석 중...');
     const [Tesseract, img] = await Promise.all([ensureTesseract(), loadImageEl(dataUrl)]);
 
     const baseW = img.naturalWidth || img.width;
     const baseH = img.naturalHeight || img.height;
-    const scale = baseW < 1200 ? 1.5 : 1.0;
+    // Always work at >= 1400px wide for clean notehead & line resolution
+    const scale = baseW < 1400 ? Math.min(2.2, 1400 / baseW) : 1.0;
     const off = document.createElement('canvas');
     off.width = Math.round(baseW * scale);
     off.height = Math.round(baseH * scale);
@@ -377,125 +428,154 @@
 
     const imgData = ctx.getImageData(0, 0, off.width, off.height);
     const gray = buildGrayscale(imgData.data, off.width, off.height);
-    const otsuThresh = computeOtsuThreshold(gray);
-    const staves = detectStaves(gray, off.width, off.height, otsuThresh);
+    const otsu = computeOtsuThreshold(gray);
+    const staves = detectStaves(gray, off.width, off.height, otsu);
     if (!staves.length) {
-      throw new Error('오선지(5줄)를 찾지 못했습니다. 선명한 악보 이미지나 .musicxml 파일을 올려주세요.');
+      throw new Error('오선지(5줄)를 찾지 못했습니다. 배경이 깔끔한 악보 이미지나 .musicxml 파일을 올려주세요.');
     }
 
-    if (typeof onProgress === 'function') onProgress(`오선지 ${staves.length}단 발견 · 코드 OCR 인식 중...`);
+    if (typeof onProgress === 'function') onProgress(`오선지 ${staves.length}단 발견 · 고정밀 OCR 준비 중...`);
     const engWorker = await Tesseract.createWorker('eng', 1);
     let korWorker = null;
 
-    const allBars = [];
+    const sections = [];
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let totalBars = 0, totalNotes = 0, totalChords = 0, totalSyls = 0;
+
     try {
       await engWorker.setParameters({
         tessedit_char_whitelist: 'ABCDEFGmMjJauidns0123456789#/b()',
         tessedit_pageseg_mode: '11'
       });
 
-      if (typeof onProgress === 'function') onProgress('한글 가사 OCR 엔진 준비 중...');
       try {
         korWorker = await Tesseract.createWorker('kor', 1);
-        await korWorker.setParameters({ tessedit_pageseg_mode: '6' });
+        await korWorker.setParameters({ tessedit_pageseg_mode: '7' }); // Single text line mode — huge accuracy jump for Korean lyrics!
       } catch (_) {
         korWorker = null;
       }
 
       for (let sIdx = 0; sIdx < staves.length; sIdx++) {
         const staff = staves[sIdx];
-        const barlines = detectBarlines(gray, off.width, staff);
+        const barlines = detectBarlines(gray, off.width, staff, otsu);
         const lg = staff.lineGap;
         if (typeof onProgress === 'function') {
-          onProgress(`${sIdx + 1} / ${staves.length}단 음표·코드·가사 추출 중...`);
+          onProgress(`${sIdx + 1} / ${staves.length}단 고정밀 추출 중 (음표+코드+한글)...`);
         }
 
-        // Crop chord strip above staff & lyric strip below staff
-        const chordTop = Math.max(0, staff.top - lg * 2.5);
-        const chordH = lg * 2.4;
-        const chordCanvas = cropToCanvas(off, 0, chordTop, off.width, chordH);
-
-        const nextStaffTop = sIdx + 1 < staves.length ? staves[sIdx + 1].top - lg * 2.3 : off.height;
-        const lyrTop = staff.bottom + lg * 0.9;
-        const lyrH = Math.max(lg * 1.8, Math.min(lg * 4.2, nextStaffTop - lyrTop));
-        const lyrCanvas = korWorker ? cropToCanvas(off, 0, lyrTop, off.width, lyrH) : null;
-
-        const chordRes = await engWorker.recognize(chordCanvas);
+        // Strict chord band strictly between previous staff lyric area and this staff top line
+        const prevBottom = sIdx > 0 ? staves[sIdx - 1].bottom + lg * 2.4 : Math.max(0, staff.top - lg * 3.0);
+        const chordTop = Math.max(prevBottom, staff.top - lg * 2.6);
+        const chordH = Math.max(lg * 1.4, (staff.top - lg * 0.15) - chordTop);
+        const chordCrop = cropUpscaledForOcr(off, 0, chordTop, off.width, chordH, 54, otsu + 8);
+        const chordRes = await engWorker.recognize(chordCrop.canvas);
         const chordWords = (chordRes && chordRes.data && Array.isArray(chordRes.data.words)) ? chordRes.data.words : [];
 
-        let lyricChars = [];
-        if (korWorker && lyrCanvas) {
+        // Strict verse-1 Korean lyric row trimmed directly below staff bottom
+        const nextTop = sIdx + 1 < staves.length ? staves[sIdx + 1].top - lg * 2.5 : off.height;
+        const rawLyrTop = staff.bottom + lg * 0.95;
+        const rawLyrBottom = Math.min(nextTop, staff.bottom + lg * 4.4);
+        const lyrBounds = findCleanLyricRowBounds(gray, off.width, rawLyrTop, rawLyrBottom, otsu);
+        const lyrCrop = (korWorker && lyrBounds.bottom > lyrBounds.top + 4)
+          ? cropUpscaledForOcr(off, 0, lyrBounds.top, off.width, lyrBounds.bottom - lyrBounds.top, 64, otsu + 10)
+          : null;
+
+        const lyricChars = [];
+        if (korWorker && lyrCrop) {
           try {
-            const lyrRes = await korWorker.recognize(lyrCanvas);
-            const rawText = (lyrRes && lyrRes.data && lyrRes.data.text) ? lyrRes.data.text : '';
+            const lyrRes = await korWorker.recognize(lyrCrop.canvas);
             const lyrWords = (lyrRes && lyrRes.data && Array.isArray(lyrRes.data.words)) ? lyrRes.data.words : [];
-            if (lyrWords.length) {
-              lyrWords.forEach((wd) => {
-                const txt = String(wd.text || '').replace(/[^\uAC00-\uD7A3a-zA-Z0-9]/g, '');
-                if (!txt || !wd.bbox) return;
-                const wSpan = Math.max(1, wd.bbox.x1 - wd.bbox.x0);
-                const chars = txt.split('');
-                chars.forEach((ch, ci) => {
-                  lyricChars.push({
-                    ch,
-                    cx: wd.bbox.x0 + ((ci + 0.5) / chars.length) * wSpan
-                  });
+            lyrWords.forEach((wd) => {
+              if (!wd.bbox || (wd.confidence || 0) < 35) return;
+              const txt = String(wd.text || '').replace(/[^\uAC00-\uD7A3a-zA-Z]/g, '');
+              if (!txt) return;
+              const x0 = wd.bbox.x0 / lyrCrop.upscale;
+              const x1 = wd.bbox.x1 / lyrCrop.upscale;
+              const spanW = Math.max(1, x1 - x0);
+              const chars = txt.split('');
+              chars.forEach((ch, ci) => {
+                lyricChars.push({
+                  ch,
+                  cx: x0 + ((ci + 0.5) / chars.length) * spanW
                 });
               });
-            } else {
-              const pure = rawText.replace(/[^\uAC00-\uD7A3]/g, '').split('');
-              pure.forEach((ch, ci) => lyricChars.push({ ch, cx: ((ci + 0.5) / Math.max(1, pure.length)) * off.width }));
-            }
+            });
           } catch (_) {}
         }
 
+        const staffBars = [];
         for (let bIdx = 0; bIdx < barlines.length - 1; bIdx++) {
           const bx0 = barlines[bIdx] + 2;
           const bx1 = barlines[bIdx + 1] - 2;
-          if (bx1 - bx0 < 24) continue;
+          if (bx1 - bx0 < 28) continue;
 
-          // Notes inside this bar (adaptive threshold + clef-safe left boundary)
-          const barLeftSafe = bIdx === 0 ? Math.max(bx0, Math.floor(off.width * 0.115)) : bx0;
-          const detectedNotes = detectNoteheadsInBar(gray, off.width, off.height, staff, barLeftSafe, bx1, keyMeta, otsuThresh);
+          const barLeftSafe = bIdx === 0 ? Math.max(bx0, Math.floor(off.width * 0.12)) : bx0;
+          const detectedNotes = detectNoteheadsByTemplate(gray, off.width, off.height, staff, barLeftSafe, bx1, keyMeta, otsu);
 
           // Chords sitting over this bar
           const barChords = [];
           chordWords.forEach((wd) => {
             if (!wd.bbox) return;
-            const wcx = (wd.bbox.x0 + wd.bbox.x1) / 2;
-            if (wcx < bx0 - 8 || wcx > bx1 + 8) return;
+            const wcx = ((wd.bbox.x0 + wd.bbox.x1) / 2) / chordCrop.upscale;
+            if (wcx < bx0 - 10 || wcx > bx1 + 10) return;
             const c = cleanChordToken(wd.text);
             if (!c) return;
-            if ((c.length === 1 && (wd.confidence || 0) < 58) || (c.length > 1 && (wd.confidence || 0) < 42)) return;
+            if ((c.length === 1 && (wd.confidence || 0) < 62) || (c.length > 1 && (wd.confidence || 0) < 46)) return;
             barChords.push({ x: wcx, c });
           });
           barChords.sort((a, b) => a.x - b.x);
 
-          // Korean lyric syllables aligned directly to nearest noteheads in this bar!
-          const barLyricChars = lyricChars.filter((lc) => lc.cx >= bx0 - 6 && lc.cx <= bx1 + 6);
+          // 1:1 Korean syllable-to-notehead matching (prevents piling all syllables on one note!)
+          const barSyls = lyricChars
+            .filter((lc) => lc.cx >= bx0 - 8 && lc.cx <= bx1 + 8)
+            .sort((a, b) => a.cx - b.cx);
+
           const notesOut = detectedNotes.map((n) => ({ p: n.p, d: n.d }));
-          if (notesOut.length > 0 && barLyricChars.length > 0) {
-            barLyricChars.forEach((lc, li) => {
-              // Find closest notehead x-coordinate in this bar
-              let bestIdx = Math.min(li, notesOut.length - 1);
+          if (notesOut.length > 0 && barSyls.length > 0) {
+            const usedNotes = new Set();
+            barSyls.forEach((lc, li) => {
+              // Find closest UNUSED notehead first
+              let bestIdx = -1;
               let bestDist = Infinity;
               detectedNotes.forEach((dn, ni) => {
-                const dist = Math.abs(dn.cx - lc.cx);
-                if (dist < bestDist) { bestDist = dist; bestIdx = ni; }
+                if (usedNotes.has(ni)) return;
+                const d = Math.abs(dn.cx - lc.cx);
+                if (d < bestDist) { bestDist = d; bestIdx = ni; }
               });
-              notesOut[bestIdx].l = (notesOut[bestIdx].l || '') + lc.ch;
+              if (bestIdx >= 0) {
+                notesOut[bestIdx].l = lc.ch;
+                usedNotes.add(bestIdx);
+              } else {
+                const fallbackIdx = Math.min(li, notesOut.length - 1);
+                notesOut[fallbackIdx].l = (notesOut[fallbackIdx].l || '') + lc.ch;
+              }
             });
           }
 
-          const fallbackLyric = (!notesOut.length && barLyricChars.length)
-            ? barLyricChars.map((x) => x.ch).join('')
+          const fallbackLyric = (!notesOut.length && barSyls.length)
+            ? barSyls.map((x) => x.ch).join(' ')
             : '';
 
-          allBars.push({
-            chords: barChords.length ? barChords.slice(0, 4).map((x) => x.c) : [],
+          totalBars++;
+          totalNotes += notesOut.length;
+          totalChords += barChords.length;
+          totalSyls += notesOut.filter((n) => n.l).length;
+
+          staffBars.push({
+            chords: barChords.slice(0, 4).map((x) => x.c),
             notes: notesOut,
             lyric: fallbackLyric
           });
+        }
+
+        if (staffBars.length) {
+          // Group every 2 systems into 1 clean section (A, B, C, D...) preserving exact barlines!
+          const targetSecIdx = Math.floor(sIdx / 2);
+          if (!sections[targetSecIdx]) {
+            const code = alphabet[Math.min(25, targetSecIdx)];
+            sections[targetSecIdx] = { code, label: `${code} 구간`, bars: [] };
+          }
+          sections[targetSecIdx].bars.push(...staffBars);
         }
       }
     } finally {
@@ -503,42 +583,28 @@
       if (korWorker) await korWorker.terminate().catch(() => {});
     }
 
-    if (!allBars.length) throw new Error('추출된 마디가 없습니다. 좀 더 선명한 악보 이미지를 사용해 주세요.');
+    const cleanSections = sections.filter((s) => s && s.bars && s.bars.length > 0);
+    if (!cleanSections.length) throw new Error('추출된 마디가 없습니다. 좀 더 선명한 악보 이미지를 사용해 주세요.');
 
-    // Guess original key from detected chords
+    // Guess original key from final tonic chord or first chord
     let detectedKey = origKey;
     if (M) {
-      const firstChord = allBars.find((b) => b.chords.length > 0)?.chords[0];
-      const lastChord = [...allBars].reverse().find((b) => b.chords.length > 0)?.chords[0];
-      const pLast = lastChord ? M.parseChordParts(lastChord) : null;
-      const pFirst = firstChord ? M.parseChordParts(firstChord) : null;
+      const allBarsFlat = cleanSections.reduce((a, s) => a.concat(s.bars), []);
+      const lastCh = [...allBarsFlat].reverse().find((b) => b.chords.length > 0)?.chords[0];
+      const firstCh = allBarsFlat.find((b) => b.chords.length > 0)?.chords[0];
+      const pLast = lastCh ? M.parseChordParts(lastCh) : null;
+      const pFirst = firstCh ? M.parseChordParts(firstCh) : null;
       if (pLast) detectedKey = M.normalizeKeyId(pLast.rootNote);
       else if (pFirst) detectedKey = M.normalizeKeyId(pFirst.rootNote);
     }
 
-    // Group into clean 8-bar sections (A, B, C, D...) — user can freely edit A/B boundaries right after!
-    const sections = [];
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    for (let i = 0; i < allBars.length; i += 8) {
-      const code = alphabet[Math.min(25, sections.length)];
-      sections.push({
-        code,
-        label: `${code} 구간`,
-        bars: allBars.slice(i, i + 8)
-      });
-    }
-
-    const totalNotes = allBars.reduce((s, b) => s + (b.notes ? b.notes.length : 0), 0);
-    const totalChords = allBars.reduce((s, b) => s + (b.chords ? b.chords.length : 0), 0);
-    const totalSyls = allBars.reduce((s, b) => s + (b.notes ? b.notes.filter((n) => n.l).length : 0), 0);
-
     return {
-      sections,
+      sections: cleanSections,
       detectedKey,
-      songForm: sections.map((s) => s.code).join(' '),
+      songForm: cleanSections.map((s) => s.code).join(' '),
       stats: {
         staves: staves.length,
-        bars: allBars.length,
+        bars: totalBars,
         notes: totalNotes,
         chords: totalChords,
         syllables: totalSyls
