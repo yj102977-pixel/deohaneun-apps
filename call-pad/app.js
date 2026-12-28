@@ -567,7 +567,22 @@
           roomKey,
           alert,
           pushTitle: `${alert.isUrgent ? '🚨 [긴급] ' : ''}더하는교회호출 · ${alert.emoji} ${alert.title}`,
-          pushBody: `목사님 호출${alert.note ? ' — ' + alert.note : (alert.subtitle ? ' (' + alert.subtitle + ')' : '')}`
+          pushBody: `목사님 호출${alert.note ? ' — ' + alert.note : (alert.subtitle ? ' (' + alert.subtitle + ')' : '')}`,
+          clientMeta: {
+            deviceId: state.deviceId,
+            deviceLabel: (function () {
+              const ua = navigator.userAgent || '';
+              const isPWA = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+              let os = '기기';
+              if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) os = 'iPad';
+              else if (/iPhone/i.test(ua)) os = 'iPhone';
+              else if (/Android/i.test(ua)) os = 'Android';
+              else if (/Macintosh/i.test(ua)) os = 'Mac';
+              else if (/Windows/i.test(ua)) os = 'Windows';
+              return `${os}${isPWA ? ' PWA' : ' Web'} (${window.screen?.width || 0}x${window.screen?.height || 0})`;
+            })(),
+            sourceApp: 'call-pad'
+          }
         })
       });
       const data = await res.json();
@@ -590,7 +605,28 @@
       const res = await fetch(`${WORKER_HTTP}/room/respond`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomKey, callID, action: 'cancel', responderName: '목사님 패드', at: new Date().toISOString() })
+        body: JSON.stringify({
+          roomKey,
+          callID,
+          action: 'cancel',
+          responderName: '목사님 패드',
+          at: new Date().toISOString(),
+          clientMeta: {
+            deviceId: state.deviceId,
+            deviceLabel: (function () {
+              const ua = navigator.userAgent || '';
+              const isPWA = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+              let os = '기기';
+              if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) os = 'iPad';
+              else if (/iPhone/i.test(ua)) os = 'iPhone';
+              else if (/Android/i.test(ua)) os = 'Android';
+              else if (/Macintosh/i.test(ua)) os = 'Mac';
+              else if (/Windows/i.test(ua)) os = 'Windows';
+              return `${os}${isPWA ? ' PWA' : ' Web'} (${window.screen?.width || 0}x${window.screen?.height || 0})`;
+            })(),
+            sourceApp: 'call-pad'
+          }
+        })
       });
       const data = await res.json();
       if (data && data.ok) applyRoomSnapshot(data);

@@ -1358,7 +1358,22 @@
         const res = await postCloudRoom('/room/call', {
           alert: alertObj,
           pushTitle,
-          pushBody
+          pushBody,
+          clientMeta: {
+            deviceId,
+            deviceLabel: (function () {
+              const ua = navigator.userAgent || '';
+              const isPWA = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+              let os = '기기';
+              if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) os = 'iPad';
+              else if (/iPhone/i.test(ua)) os = 'iPhone';
+              else if (/Android/i.test(ua)) os = 'Android';
+              else if (/Macintosh/i.test(ua)) os = 'Mac';
+              else if (/Windows/i.test(ua)) os = 'Windows';
+              return `${os}${isPWA ? ' PWA' : ' Web'} (${window.screen?.width || 0}x${window.screen?.height || 0})`;
+            })(),
+            sourceApp: 'call'
+          }
         });
         applyCloudSnapshot(res, true);
 
@@ -1388,7 +1403,27 @@
         if (!res.ok) throw new Error('응답 전송 실패');
       } else {
         const at = new Date().toISOString();
-        const res = await postCloudRoom('/room/respond', { callID, action, responderName: responder, at });
+        const res = await postCloudRoom('/room/respond', {
+          callID,
+          action,
+          responderName: responder,
+          at,
+          clientMeta: {
+            deviceId,
+            deviceLabel: (function () {
+              const ua = navigator.userAgent || '';
+              const isPWA = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+              let os = '기기';
+              if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) os = 'iPad';
+              else if (/iPhone/i.test(ua)) os = 'iPhone';
+              else if (/Android/i.test(ua)) os = 'Android';
+              else if (/Macintosh/i.test(ua)) os = 'Mac';
+              else if (/Windows/i.test(ua)) os = 'Windows';
+              return `${os}${isPWA ? ' PWA' : ' Web'} (${window.screen?.width || 0}x${window.screen?.height || 0})`;
+            })(),
+            sourceApp: 'call'
+          }
+        });
         applyCloudSnapshot(res, true);
       }
       if (action === 'ack') showToast(`✋ "${responder}" 확인 완료! 목사님께 전달되었습니다.`);
